@@ -163,6 +163,17 @@ Run one manual build over the 2026 history already in Bronze, with the variables
 | Trigger `authorization_batch_bronze` for one date in the UI | Four successful tasks and one `accepted` row in `audit.batch_quality_results`. |
 | Trigger `authorization_arrival_check` with `reference_date` 2026-12-31 | One `complete` row in `audit.arrival_checks` and no email. |
 
+## Q6. Record quality decisions for the existing history (writes to `autorizacoes_dev`, needs authorization)
+
+Batches loaded before this stage have no row in `audit.batch_quality_results`, so the arrival check would report them as `not_loaded`. After step Q5, `backfill_quality.py` records the decision that `silver.batch_quality` holds for each of them, with the DAG ID `quality_backfill`. It changes nothing else, refuses any database other than `--expect-database`, and skips loads that already have a decision. Without `--apply` it only counts.
+
+```bash
+~/.venvs/airflow/bin/python backfill_quality.py --database-url "postgresql://127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev
+~/.venvs/airflow/bin/python backfill_quality.py --database-url "postgresql://127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev --apply
+```
+
+Expected: `Dry run: 365 loads have no quality decision`, then `Recorded 365 accepted and 0 rejected decisions.` A second run records nothing.
+
 ### Rollback (development only)
 
 ```sql
