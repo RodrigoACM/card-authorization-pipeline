@@ -12,6 +12,16 @@ from generator import generate_batch
 from ingestion_api import create_app
 
 
+class RecordingNotifier:
+    def __init__(self, status="triggered"):
+        self.calls = []
+        self.status = status
+
+    def notify(self, batch_id, reference_date, content_sha256):
+        self.calls.append((batch_id, reference_date, content_sha256))
+        return self.status
+
+
 class IngestionAPITest(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
@@ -36,6 +46,7 @@ class IngestionAPITest(unittest.TestCase):
             "authorization_count": self.batch["authorization_count"],
             "content_sha256": sha256(original).hexdigest(),
             "status": "landed",
+            "pipeline_trigger": "disabled",
         })
 
     def test_returns_existing_receipt_without_replacing_original(self):
@@ -90,6 +101,45 @@ class IngestionAPITest(unittest.TestCase):
             responses = [pool.submit(post) for _ in range(2)]
             self.assertEqual(sorted(response.result() for response in responses), [200, 201])
         self.assertEqual(list(self.landing_dir.iterdir()), [self.file])
+
+
+class AirflowTriggerTest(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.landing_dir = Path(directory) / "landing"
+        self.notifier = RecordingNotifier()
+        self.client = self.enterContext(TestClient(create_app(self.landing_dir, self.notifier)))
+        self.batch = generate_batch(date(2026, 1, 2))
+        self.file = self.landing_dir / f"{self.batch['batch_id']}.json"
+
+    def test_notifies_after_landing_and_again_on_identical_replay(self):
+        first = self.client.post("/batches", json=self.batch)
+        retry = self.client.post("/batches", json=self.batch)
+
+        digest = first.json()["content_sha256"]
+        expected = (self.batch["batch_id"], self.batch["reference_date"], digest)
+        self.assertEqual(self.notifier.calls, [expected, expected])
+        self.assertEqual(first.json()["pipeline_trigger"], "triggered")
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(sha256(self.file.read_bytes()).hexdigest(), digest)
+
+    def test_does_not_notify_for_rejected_or_conflicting_batches(self):
+        self.assertEqual(
+            self.client.post("/batches", json=self.batch | {"row_count": 1}).status_code, 422
+        )
+        self.assertEqual(self.notifier.calls, [])
+        self.client.post("/batches", json=self.batch)
+        different = self.batch | {"records": [row.copy() for row in self.batch["records"]]}
+        different["records"][0]["authorized_amount_cents"] += 1
+        self.assertEqual(self.client.post("/batches", json=different).status_code, 409)
+        self.assertEqual(len(self.notifier.calls), 1)
+
+    def test_failed_trigger_keeps_the_landed_batch(self):
+        self.notifier.status = "failed"
+        response = self.client.post("/batches", json=self.batch)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["pipeline_trigger"], "failed")
+        self.assertTrue(self.file.exists())
 
 
 if __name__ == "__main__":
