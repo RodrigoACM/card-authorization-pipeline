@@ -45,9 +45,13 @@ curl --header "Content-Type: application/json" \
 
 The API writes into `landing/` by default. Set `AUTH_LANDING_DIR` to use a different directory. See the [batch contract](docs/batch-contract.md) for the manifest and replay rules.
 
+## Trigger Airflow and load Bronze
+
+Set `AIRFLOW_API_URL`, `AIRFLOW_API_USERNAME`, and `AIRFLOW_API_PASSWORD` before starting the API, and each newly landed batch triggers the `authorization_batch_bronze` DAG. The DAG loads the file into `bronze.authorization_records` and records the attempt in `audit.batch_loads`. Create those tables with `migrate.py`, which only runs against the database named in `--expect-database`. See [batch arrival, Bronze, and audit](docs/airflow-bronze.md) for the settings, the tables, and the tests.
+
 ## Project roadmap
 
-The foundation includes the generator, local API, and landing zone. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
+The foundation includes the generator, local API, landing zone, the arrival trigger, and the Bronze load with its audit. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
 
 ## Resumo em português
 
