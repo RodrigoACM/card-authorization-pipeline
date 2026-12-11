@@ -43,7 +43,7 @@ Load quality decides whether a batch can be published. Business anomalies descri
 | Case | Detection | Outcome | Email |
 |---|---|---|---|
 | Invalid load | The file does not reconcile with its manifest, for example a different record count or authorization total, or an approved group has a zero requested amount. | Rejected. The previous published output remains available. | Rejected load |
-| Low volume | The manifest reconciles, but the total volume is at most 30% of the expected volume for a comparable day (same weekday group, with Sundays and holidays compared together). | Pending review. A reviewer approves or rejects it in the Airflow UI, and the decision is recorded for the batch. | Pending review |
+| Low volume | The manifest reconciles, but the total volume is at most 30% of the expected volume: the median of up to eight previous publishable days in the same comparison group (same weekday, with Sundays and holidays compared together). | Pending review. A reviewer approves or rejects it in the Airflow UI, and the decision is recorded for the batch. Only an approved batch is published. | Pending review |
 | Decline spike | Valid data whose decline rate exceeds the threshold in effect on the reference date. | Published with an alert. | Operational anomaly published |
 | Transient failure | A retryable error, such as a database connection failure. | Retried. A permanent failure is reported only after the retries are exhausted. | Permanent failure |
 

@@ -19,7 +19,7 @@ python generator.py --start 2026-01-02 --scenario low_volume --output generated-
 | Scenario | Expected data behavior |
 |---|---|
 | `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour. |
-| `low_volume` | Approximately 30% of the expected daily authorization count. |
+| `low_volume` | About 28% of the expected daily authorization count: valid data below the 30% threshold, held for manual review. |
 | `zero_amount` | Approved groups have a zero requested amount, giving the ingestion pipeline a data quality failure to catch. |
 | `high_declines` | A valid batch with an unusually high decline rate, giving the dashboard an operational anomaly to surface. |
 
@@ -51,7 +51,7 @@ Set `AIRFLOW_API_URL`, `AIRFLOW_API_USERNAME`, and `AIRFLOW_API_PASSWORD` before
 
 ## Build Silver and check quality
 
-After each Bronze load, the same DAG runs `dbt build` on the [`dbt/`](dbt) project: it standardizes Silver, translates response codes, adds calendar attributes and rates, runs the critical tests, and quarantines invalid batches. The quality decision for each load goes to `audit.batch_quality_results`, and only an accepted batch reaches the publication gate. A daily DAG checks at 07:00 (São Paulo) that the previous day arrived complete. Failures and rejections send email to a local test SMTP inbox. See [data quality and Silver](docs/quality-silver.md).
+After each Bronze load, the same DAG runs `dbt build` on the [`dbt/`](dbt) project: it standardizes Silver, translates response codes, adds calendar attributes and rates, runs the critical tests, and quarantines invalid batches. The quality decision for each load goes to `audit.batch_quality_results`, and only an accepted batch reaches the publication gate. A valid batch with at most 30% of the expected volume waits in the Airflow UI until a reviewer approves or rejects it, and the answer is audited in `audit.batch_reviews`. A daily DAG checks at 07:00 (São Paulo) that the previous day arrived complete. Failures and rejections send email to a local test SMTP inbox. See [data quality and Silver](docs/quality-silver.md).
 
 ## Project roadmap
 

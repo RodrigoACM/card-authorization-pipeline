@@ -17,8 +17,9 @@ import unittest
 
 from generator import generate_batch
 from quality import (
-    ArrivalOutcome, DbtError, DbtFailure, QualityOutcome, StaleLoad, arrival_notification,
-    batch_id_for, dbt_environment, find_dbt, previous_day, rejection_notification, run_dbt,
+    ArrivalOutcome, DbtError, DbtFailure, QualityOutcome, ReviewNotPending, StaleLoad,
+    arrival_notification, batch_id_for, dbt_environment, find_dbt, pending_review_notification,
+    previous_day, rejection_notification, review_rejection_notification, review_url, run_dbt,
 )
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
@@ -81,6 +82,33 @@ class NotificationContentTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             arrival_notification(ArrivalOutcome(day, batch_id_for(day), "complete", "ok"))
 
+    def test_pending_review_email_shows_volume_and_review_link(self):
+        outcome = QualityOutcome(
+            "authorizations-2026-02-02", date(2026, 2, 2), 9, "pending_review",
+            ("low_volume",), 0, (), 0.15, 175_000, 630_120.0, 0.277722, 5, "monday",
+        )
+        url = review_url(
+            "http://localhost:8080/", "authorization_batch_bronze",
+            "manual__2026-02-03T10:00:00+00:00", "review_low_volume",
+        )
+        self.assertEqual(
+            url,
+            "http://localhost:8080/dags/authorization_batch_bronze/runs/"
+            "manual__2026-02-03T10%3A00%3A00%2B00%3A00/tasks/review_low_volume/required_actions",
+        )
+        body = pending_review_notification(outcome, url).body()
+        self.assertIn("Pending review", body)
+        self.assertIn("Status: pending_review", body)
+        self.assertIn("Expected volume: 630,120", body)
+        self.assertIn("Volume ratio: 27.8%", body)
+        self.assertIn("monday (5 previous days)", body)
+        self.assertIn(url, body)
+        rejected = review_rejection_notification(
+            QualityOutcome(**{**outcome.__dict__, "outcome": "rejected"}), "admin"
+        )
+        self.assertEqual(rejected.kind, "rejected_load")
+        self.assertIn("Reviewer: admin", rejected.body())
+
     def test_previous_day(self):
         self.assertEqual(previous_day(date(2027, 3, 1)), date(2027, 2, 28))
 
@@ -116,7 +144,7 @@ class SilverPostgresTest(unittest.TestCase):
         apply_migrations(cls.conn, database)
         cls.conn.execute(
             "TRUNCATE bronze.authorization_records, audit.batch_quality_results, "
-            "audit.arrival_checks, audit.batch_loads"
+            "audit.arrival_checks, audit.batch_reviews, audit.batch_loads"
         )
         cls.landing = TemporaryDirectory()
         cls.landing_dir = Path(cls.landing.name)
@@ -128,6 +156,14 @@ class SilverPostgresTest(unittest.TestCase):
             "high_declines": generate_batch(date(2026, 5, 9), scenario="high_declines"),
             "missing_hour": without_hour(generate_batch(date(2026, 1, 6)), 3),
             "tampered": generate_batch(date(2026, 1, 7)),
+            # Mondays: four normal days form the baseline of the low-volume ones.
+            **{
+                f"monday_{day}": generate_batch(date(2026, 1, day))
+                for day in (5, 12, 19, 26)
+            },
+            "low_volume_approved": generate_batch(date(2026, 2, 2), scenario="low_volume"),
+            "low_volume_rejected": generate_batch(date(2026, 2, 9), scenario="low_volume"),
+            "monday_after": generate_batch(date(2026, 2, 16)),
         }
         cls.batches = batches
         cls.loads = {}
@@ -148,6 +184,7 @@ class SilverPostgresTest(unittest.TestCase):
             host=info.get("host", "127.0.0.1"), port=int(info.get("port", 5432)),
             dbname=info["dbname"], user=info.get("user", ""), password=info.get("password"),
         )
+        cls.env = env
         cls.dbt_output = build_silver(cls.conn, env, dbt_bin=DBT_BIN)
 
     @classmethod
@@ -237,6 +274,103 @@ class SilverPostgresTest(unittest.TestCase):
                 dag_id="test", dag_run_id="stale",
             )
 
+    def volume(self, name):
+        return self.conn.execute(
+            """
+            SELECT comparison_group, baseline_days, expected_volume, volume_ratio, is_low_volume
+            FROM silver.volume_check WHERE batch_id = %s
+            """,
+            (self.batches[name]["batch_id"],),
+        ).fetchone()
+
+    def test_first_days_have_no_baseline_and_are_accepted(self):
+        group, baseline_days, expected, ratio, low = self.volume("normal")
+        self.assertEqual((group, baseline_days, expected, ratio, low), ("friday", 0, None, None, False))
+
+    def test_normal_day_is_compared_with_its_weekday_group(self):
+        group, baseline_days, expected, ratio, low = self.volume("monday_26")
+        self.assertEqual((group, baseline_days, low), ("monday", 3, False))
+        self.assertIsNone(ratio)  # Three comparable days are not enough.
+
+    def test_low_volume_is_held_then_approved_or_rejected_by_a_reviewer(self):
+        from quality import assess_arrival, record_review_decision
+
+        group, baseline_days, expected, ratio, low = self.volume("low_volume_approved")
+        mondays = sorted(self.batches[f"monday_{d}"]["authorization_count"] for d in (5, 12, 19, 26))
+        self.assertEqual((group, baseline_days, low), ("monday", 4, True))
+        self.assertAlmostEqual(float(expected), (mondays[1] + mondays[2]) / 2, places=1)
+        self.assertLess(float(ratio), 0.30)
+
+        pending = self.decide("low_volume_approved")
+        self.assertTrue(pending.pending_review)
+        self.assertEqual(pending.rejection_reasons, ("low_volume",))
+        self.assertEqual(pending.total_volume, self.batches["low_volume_approved"]["authorization_count"])
+        self.assertEqual(
+            assess_arrival(self.conn, self.landing_dir, date(2026, 2, 2)).outcome, "pending_review"
+        )
+        with self.assertRaises(StaleLoad):
+            record_review_decision(
+                self.conn, pending.batch_id, pending.load_id + 1000, approved=True,
+                reviewer="admin", dag_id="test", dag_run_id="stale",
+            )
+
+        approved = record_review_decision(
+            self.conn, pending.batch_id, pending.load_id, approved=True, reviewer="admin",
+            reviewer_id="admin", comment="Holiday promotion ended early.",
+            dag_id="test", dag_run_id="review-approved",
+        )
+        self.assertTrue(approved.accepted)
+        self.assertEqual(
+            assess_arrival(self.conn, self.landing_dir, date(2026, 2, 2)).outcome, "complete"
+        )
+        with self.assertRaises(ReviewNotPending):  # A second answer is refused.
+            record_review_decision(
+                self.conn, pending.batch_id, pending.load_id, approved=False, reviewer="admin",
+                dag_id="test", dag_run_id="review-again",
+            )
+
+        held = self.decide("low_volume_rejected")
+        self.assertTrue(held.pending_review)
+        self.assertEqual(held.baseline_days, 5)  # The approved day counts in the baseline.
+        rejected = record_review_decision(
+            self.conn, held.batch_id, held.load_id, approved=False, reviewer="admin",
+            dag_id="test", dag_run_id="review-rejected",
+        )
+        self.assertEqual(rejected.outcome, "rejected")
+        self.assertEqual(rejected.rejection_reasons, ("low_volume_rejected_by_reviewer",))
+        self.assertEqual(
+            assess_arrival(self.conn, self.landing_dir, date(2026, 2, 9)).outcome, "rejected"
+        )
+
+        reviews = self.conn.execute(
+            """
+            SELECT batch_id, decision, reviewer, comment, review_reason
+            FROM audit.batch_reviews ORDER BY review_id
+            """
+        ).fetchall()
+        self.assertEqual(reviews, [
+            (pending.batch_id, "approved", "admin", "Holiday promotion ended early.", "low_volume"),
+            (held.batch_id, "rejected", "admin", None, "low_volume"),
+        ])
+        outcomes = self.conn.execute(
+            """
+            SELECT outcome, rejection_reasons, volume_ratio IS NOT NULL
+            FROM audit.batch_quality_results WHERE batch_id = %s AND dag_id = 'test'
+            ORDER BY result_id
+            """,
+            (held.batch_id,),
+        ).fetchall()
+        self.assertEqual(outcomes, [
+            ("pending_review", ["low_volume"], True),
+            ("rejected", ["low_volume_rejected_by_reviewer"], True),
+        ])
+
+        # A rejected day leaves the baseline. At the first build the next
+        # Monday compared with six Mondays; after a rebuild, with five.
+        self.assertEqual(self.volume("monday_after")[1], 6)
+        run_dbt(("build", "--select", "volume_check"), env=self.env, dbt_bin=DBT_BIN)
+        self.assertEqual(self.volume("monday_after")[1], 5)
+
     def test_arrival_outcomes(self):
         from quality import assess_arrival, record_arrival_check
 
@@ -275,8 +409,11 @@ class SilverPostgresTest(unittest.TestCase):
         )
 
         applied = backfill(self.conn, database, apply=True)
-        # zero_amount and tampered are rejected; the other three are accepted.
-        self.assertEqual((applied["accepted"], applied["rejected"]), (3, 2))
+        # zero_amount and tampered are rejected, the two low-volume Mondays wait
+        # for review, and the other eight are accepted.
+        self.assertEqual(
+            (applied["accepted"], applied["rejected"], applied["pending_review"]), (8, 2, 2)
+        )
         self.assertEqual(backfill(self.conn, database, apply=True)["pending"], 0)
         dag_ids = self.conn.execute(
             "SELECT DISTINCT dag_id FROM audit.batch_quality_results WHERE batch_id <> %s",

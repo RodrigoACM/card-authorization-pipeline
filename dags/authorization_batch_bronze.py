@@ -9,9 +9,20 @@ batch ID and the SHA-256 of the landed bytes.
    that breaks its contract or manifest is rejected at once, without retries.
 2. ``build_silver`` runs ``dbt build``: seeds, Silver models, and the critical
    tests. A failed test stops the run; a lost connection is retried.
-3. ``evaluate_quality`` records the decision in ``audit.batch_quality_results``.
-   A rejected batch is quarantined, emailed, and skips publication.
-4. ``ready_for_publication`` marks the gate that Gold will use.
+3. ``evaluate_quality`` records the decision in ``audit.batch_quality_results``
+   and branches on it:
+
+   - ``accepted``: straight to publication.
+   - ``rejected``: quarantined, emailed, and publication is skipped.
+   - ``pending_review``: valid data with low volume (at most 30% of the
+     expected volume). A "Pending review" email links to ``review_low_volume``.
+
+4. ``review_low_volume`` waits in the Airflow UI (Required Actions) until a
+   reviewer chooses Approve or Reject, with an optional comment.
+5. ``record_review`` writes the answer to ``audit.batch_reviews`` and the final
+   decision to ``audit.batch_quality_results``. A rejection is emailed and
+   skips publication.
+6. ``ready_for_publication`` marks the gate that Gold will use.
 
 Every task retries transient errors three times with exponential backoff.
 After the last attempt fails, an email goes to the local test SMTP inbox.
@@ -23,16 +34,40 @@ Runtime settings on the Airflow side:
   database, ``authorization_pipeline_dev`` by default.
 - ``AUTH_DBT_BIN``: the dbt executable, when it is not on the PATH.
 - ``AUTH_SMTP_HOST``, ``AUTH_SMTP_PORT``, ``AUTH_ALERT_TO``: the test SMTP server.
+- ``AUTH_AIRFLOW_UI_URL``: base URL of the Airflow UI for the review link in
+  the email, ``http://localhost:8080`` by default.
+
+The review step needs Airflow 3.1 or later (human-in-the-loop operators) and a
+running triggerer, which ``airflow standalone`` starts.
 """
 
 from datetime import timedelta
+import os
 
+from airflow.providers.standard.operators.hitl import HITLOperator
 from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 from airflow.sdk import Param, dag, get_current_context, task
 
 from pipeline_common import DEFAULT_ARGS, REPOSITORY, RejectedBatch, connect, landing_dir
 
 DAG_ID = "authorization_batch_bronze"
+REVIEW_TASK_ID = "review_low_volume"
+REVIEW_BODY = """\
+**{{ params.batch_id }}** reconciles with its manifest, but its volume is low.
+
+{% set q = ti.xcom_pull(task_ids='evaluate_quality', key='quality') %}
+| | |
+|---|---|
+| Reference date | {{ q.reference_date }} |
+| Load ID | {{ q.load_id }} |
+| Total volume | {{ "{:,}".format(q.total_volume) }} authorizations |
+| Expected volume | {{ "{:,.0f}".format(q.expected_volume) }} (median of the {{ q.baseline_days }} previous {{ q.comparison_group }} days) |
+| Volume ratio | {{ "%.1f"|format(q.volume_ratio * 100) }}% of expected (review threshold: 30%) |
+
+**Approve** publishes the batch as it is. **Reject** keeps it unpublished; the
+previous published output remains available. Either answer is recorded in
+`audit.batch_reviews`. All data is fictional.
+"""
 
 
 @dag(
@@ -99,13 +134,17 @@ def authorization_batch_bronze():
         print(output[-4000:])
         return load
 
-    @task.short_circuit(execution_timeout=timedelta(minutes=5))
-    def evaluate_quality(load: dict) -> bool:
+    @task.branch(execution_timeout=timedelta(minutes=5))
+    def evaluate_quality(load: dict) -> list[str]:
         from bronze import code_revision
         from notifications import send_notification
-        from quality import StaleLoad, record_quality_result, rejection_notification
+        from quality import (
+            StaleLoad, pending_review_notification, record_quality_result, rejection_notification,
+            review_url,
+        )
 
         context = get_current_context()
+        run_id = context["dag_run"].run_id
         with connect() as conn:
             try:
                 outcome = record_quality_result(
@@ -113,31 +152,113 @@ def authorization_batch_bronze():
                     load["batch_id"],
                     load["load_id"],
                     dag_id=DAG_ID,
-                    dag_run_id=context["dag_run"].run_id,
+                    dag_run_id=run_id,
                     revision=code_revision(REPOSITORY),
                 )
             except StaleLoad as error:
                 raise AirflowSkipException(str(error)) from error
         print(
             f"{outcome.batch_id}: {outcome.outcome}, reasons={list(outcome.rejection_reasons)}, "
-            f"decline_rate={outcome.decline_rate}, missing_hours={list(outcome.missing_hours)}"
+            f"decline_rate={outcome.decline_rate}, missing_hours={list(outcome.missing_hours)}, "
+            f"volume={outcome.total_volume}, expected={outcome.expected_volume}, "
+            f"ratio={outcome.volume_ratio}"
         )
+        context["ti"].xcom_push(key="quality", value={
+            "reference_date": outcome.reference_date.isoformat(),
+            "load_id": outcome.load_id,
+            "outcome": outcome.outcome,
+            "total_volume": outcome.total_volume,
+            "expected_volume": outcome.expected_volume,
+            "volume_ratio": outcome.volume_ratio,
+            "baseline_days": outcome.baseline_days,
+            "comparison_group": outcome.comparison_group,
+        })
+        if outcome.accepted:
+            return ["ready_for_publication"]
+        if outcome.pending_review:
+            notification = pending_review_notification(
+                outcome,
+                review_url(
+                    os.getenv("AUTH_AIRFLOW_UI_URL", "http://localhost:8080"),
+                    DAG_ID, run_id, REVIEW_TASK_ID,
+                ),
+            )
+        else:
+            notification = rejection_notification(outcome)
+        try:
+            send_notification(notification)
+        except Exception as error:  # The decision is already audited.
+            print(f"Could not send the {notification.kind} email: {error}")
+        return [REVIEW_TASK_ID] if outcome.pending_review else []
+
+    review_low_volume = HITLOperator(
+        task_id=REVIEW_TASK_ID,
+        subject="Low volume: approve or reject {{ params.batch_id }}",
+        body=REVIEW_BODY,
+        options=["Approve", "Reject"],
+        params={
+            "comment": Param(
+                None, type=["null", "string"], description="Optional note kept in the audit.",
+            ),
+        },
+        # Waits for a person, however long it takes; nothing to retry.
+        retries=0,
+    )
+
+    @task.short_circuit(execution_timeout=timedelta(minutes=5))
+    def record_review(load: dict) -> bool:
+        from bronze import code_revision
+        from notifications import send_notification
+        from quality import (
+            APPROVE, ReviewNotPending, StaleLoad, record_review_decision,
+            review_rejection_notification,
+        )
+
+        context = get_current_context()
+        answer = context["ti"].xcom_pull(task_ids=REVIEW_TASK_ID)
+        user = answer.get("responded_by_user") or {}
+        reviewer = user.get("name") or user.get("id")
+        params_input = answer.get("params_input") or {}
+        with connect() as conn:
+            try:
+                outcome = record_review_decision(
+                    conn,
+                    load["batch_id"],
+                    load["load_id"],
+                    approved=answer["chosen_options"] == [APPROVE],
+                    reviewer=reviewer,
+                    reviewer_id=None if user.get("id") is None else str(user["id"]),
+                    comment=params_input.get("comment"),
+                    responded_at=answer.get("responded_at"),
+                    dag_id=DAG_ID,
+                    dag_run_id=context["dag_run"].run_id,
+                    revision=code_revision(REPOSITORY),
+                )
+            except (StaleLoad, ReviewNotPending) as error:
+                raise AirflowSkipException(str(error)) from error
+        print(f"{outcome.batch_id}: {outcome.outcome} by {reviewer}")
         if not outcome.accepted:
             try:
-                send_notification(rejection_notification(outcome))
+                send_notification(review_rejection_notification(outcome, reviewer))
             except Exception as error:  # The decision is already audited.
                 print(f"Could not send the rejected load email: {error}")
         return outcome.accepted
 
-    @task
-    def ready_for_publication(load: dict) -> dict:
-        # Gold publication arrives in the next stage. Reaching this task means
-        # the batch passed the critical tests and its quality decision is accepted.
-        return load
+    @task(trigger_rule="none_failed_min_one_success")
+    def ready_for_publication() -> dict:
+        # Gold publication arrives in a later stage. Reaching this task means
+        # the batch passed the critical tests and its latest quality decision
+        # is accepted, either directly or by a reviewer. Its only upstream
+        # tasks are the two decision points, so a skipped decision skips it.
+        return get_current_context()["ti"].xcom_pull(task_ids="build_silver")
 
     load = load_bronze()
     silver = build_silver(load)
-    evaluate_quality(silver) >> ready_for_publication(silver)
+    decision = evaluate_quality(silver)
+    publication = ready_for_publication()
+    reviewed = record_review(silver)
+    decision >> [review_low_volume, publication]
+    review_low_volume >> reviewed >> publication
 
 
 authorization_batch_bronze_dag = authorization_batch_bronze()

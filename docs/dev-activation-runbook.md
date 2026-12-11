@@ -173,7 +173,7 @@ Run one manual build over the 2026 history already in Bronze. With [stored crede
 | `SELECT quality_status, count(*) FROM silver.batch_quality GROUP BY 1;` | 365 batches, all `valid`, unless a failure scenario was loaded on purpose. |
 | `SELECT count(*), sum(authorization_count) FROM silver.authorizations;` | Equal to Bronze for the valid batches. |
 | `SELECT reference_date, holiday_name, comparison_group FROM silver.calendar_days WHERE is_holiday AND calendar_year = 2026;` | Ten rows, including Good Friday on 2026-04-03. |
-| Trigger `authorization_batch_bronze` for one date in the UI | Four successful tasks and one `accepted` row in `audit.batch_quality_results`. |
+| Trigger `authorization_batch_bronze` for one date in the UI | Four successful tasks (after migration 004, the two review tasks show as skipped) and one `accepted` row in `audit.batch_quality_results`. |
 | Trigger `authorization_arrival_check` with `reference_date` 2026-12-31 | One `complete` row in `audit.arrival_checks` and no email. |
 
 ## Q6. Record quality decisions for the existing history (writes to `autorizacoes_dev`, needs authorization)
@@ -185,7 +185,7 @@ Batches loaded before this stage have no row in `audit.batch_quality_results`, s
 ~/.venvs/airflow/bin/python backfill_quality.py --database-url "postgresql://postgres@127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev --apply
 ```
 
-Expected: `Dry run: 365 loads have no quality decision`, then `Recorded 365 accepted and 0 rejected decisions.` A second run records nothing.
+Expected: `Dry run: 365 loads have no quality decision`, then `Recorded 365 accepted, 0 rejected, and 0 pending review decisions.` A second run records nothing.
 
 ### Rollback (development only)
 
@@ -194,4 +194,53 @@ DROP SCHEMA silver CASCADE;
 DROP SCHEMA reference CASCADE;
 DROP TABLE audit.arrival_checks, audit.batch_quality_results;
 DELETE FROM public.schema_migrations WHERE version = '003_quality_and_arrival_audit';
+```
+
+# Low-volume review activation
+
+These steps add the manual review of low-volume batches. Step V1 writes nothing to PostgreSQL. Steps V2 and V3 write to `autorizacoes_dev` only, and run only after the owner authorizes them.
+
+## V1. Airflow version and DAG (no database writes)
+
+The review uses Airflow's human-in-the-loop operator, available from Airflow 3.1. Check the version and that the DAG imports:
+
+```bash
+~/.venvs/airflow/bin/airflow version
+~/.venvs/airflow/bin/airflow dags list-import-errors
+```
+
+`authorization_batch_bronze` now shows six tasks: `load_bronze`, `build_silver`, `evaluate_quality`, `review_low_volume`, `record_review`, and `ready_for_publication`.
+
+## V2. Apply migration 004 (writes to `autorizacoes_dev`, needs authorization)
+
+```bash
+~/.venvs/airflow/bin/python migrate.py --database-url "postgresql://postgres@127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev
+```
+
+Expected output: `Applied: 004_low_volume_review`. It widens the allowed outcomes of `audit.batch_quality_results` and `audit.arrival_checks` to include `pending_review`, adds five nullable volume columns to `audit.batch_quality_results`, and creates `audit.batch_reviews`. Existing rows are unchanged.
+
+## V3. Verify with one low-volume date (writes to `autorizacoes_dev`, needs authorization)
+
+Use a Monday of the 2027 demo, such as **2027-01-11**, so the 2026 Mondays form its baseline. Generate it with `--scenario low_volume` and send it through the API, as in step 6.
+
+| Check | Expected |
+|---|---|
+| Airflow run | `evaluate_quality` succeeds, `review_low_volume` shows **Awaiting input**. |
+| Mailpit inbox | "Pending review" email with the volume, the expected volume, about 28%, and the review link. |
+| `SELECT outcome, rejection_reasons, total_volume, expected_volume, volume_ratio, baseline_days FROM audit.batch_quality_results WHERE batch_id = 'authorizations-2027-01-11' ORDER BY result_id;` | One `pending_review` row with `{low_volume}`, eight comparable days, and a ratio near 0.28. |
+| Required Action tab: **Reject**, then trigger the DAG again for the same batch and **Approve** | One `audit.batch_reviews` row per answer. The latest decision is `accepted`, and only the approved run reaches `ready_for_publication`. |
+
+### Rollback (development only)
+
+```sql
+DROP TABLE audit.batch_reviews;
+DELETE FROM audit.arrival_checks WHERE outcome = 'pending_review';
+DELETE FROM audit.batch_quality_results WHERE outcome = 'pending_review';
+ALTER TABLE audit.batch_quality_results DROP CONSTRAINT batch_quality_results_outcome_check,
+    ADD CONSTRAINT batch_quality_results_outcome_check CHECK (outcome IN ('accepted', 'rejected')),
+    DROP COLUMN total_volume, DROP COLUMN expected_volume, DROP COLUMN volume_ratio,
+    DROP COLUMN baseline_days, DROP COLUMN comparison_group;
+ALTER TABLE audit.arrival_checks DROP CONSTRAINT arrival_checks_outcome_check,
+    ADD CONSTRAINT arrival_checks_outcome_check CHECK (outcome IN ('complete', 'missing', 'not_loaded', 'rejected', 'incomplete'));
+DELETE FROM public.schema_migrations WHERE version = '004_low_volume_review';
 ```

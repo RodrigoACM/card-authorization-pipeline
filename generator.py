@@ -60,6 +60,7 @@ CHRISTMAS_EVE_HOURLY_WEIGHTS = (
     150, 100, 31, 18, 12, 9, 8, 7, 6, 6, 5, 5,
 )
 SCENARIOS = ("normal", "low_volume", "zero_amount", "high_declines")
+LOW_VOLUME_SHARE = 0.28
 
 
 def volume_profile(day, holidays):
@@ -115,7 +116,8 @@ def generate_batch(day, seed=42, scenario="normal", holidays=()):
     expected_volume = round(700_000 * multiplier)
     volume = round(expected_volume * rng.uniform(0.985, 1.015))
     if scenario == "low_volume":
-        volume = round(expected_volume * 0.30)
+        # Below the 30% review threshold even against a slightly lower baseline.
+        volume = round(expected_volume * LOW_VOLUME_SHARE)
 
     hourly_counts = allocate(volume, hourly_weights)
     response_weights = (
