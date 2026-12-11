@@ -259,6 +259,31 @@ class SilverPostgresTest(unittest.TestCase):
             assess_arrival(self.conn, self.landing_dir, date(2026, 1, 6)).missing_hours, (3,)
         )
 
+    def test_backfill_records_each_missing_decision_once(self):
+        from backfill_quality import backfill
+
+        database = self.conn.execute("SELECT current_database()").fetchone()[0]
+        self.conn.execute("DELETE FROM audit.batch_quality_results")
+        self.decide("normal")
+        with self.assertRaises(SystemExit):
+            backfill(self.conn, "personalos", apply=True)
+
+        dry = backfill(self.conn, database, apply=False)
+        self.assertEqual(dry["pending"], len(self.batches) - 1)
+        self.assertEqual(
+            self.conn.execute("SELECT count(*) FROM audit.batch_quality_results").fetchone()[0], 1
+        )
+
+        applied = backfill(self.conn, database, apply=True)
+        # zero_amount and tampered are rejected; the other three are accepted.
+        self.assertEqual((applied["accepted"], applied["rejected"]), (3, 2))
+        self.assertEqual(backfill(self.conn, database, apply=True)["pending"], 0)
+        dag_ids = self.conn.execute(
+            "SELECT DISTINCT dag_id FROM audit.batch_quality_results WHERE batch_id <> %s",
+            (self.batches["normal"]["batch_id"],),
+        ).fetchall()
+        self.assertEqual(dag_ids, [("quality_backfill",)])
+
 
 if __name__ == "__main__":
     unittest.main()

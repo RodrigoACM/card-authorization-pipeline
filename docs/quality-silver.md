@@ -82,6 +82,8 @@ dbt refuses to run unless the target database is `autorizacoes_dev`, `autorizaco
 
 **`audit.batch_quality_results`**: one row per quality decision, linked to the Bronze load. Columns: `load_id`, `batch_id`, `reference_date`, `outcome` (`accepted` or `rejected`), `quarantined_row_count`, `rejection_reasons`, `decline_rate`, `dag_id`, `dag_run_id`, `code_revision`, `checked_at`.
 
+Loads that predate this stage get their decision from `backfill_quality.py`, recorded with the DAG ID `quality_backfill` (runbook step Q6).
+
 **`audit.arrival_checks`**: one row per D−1 check. `outcome` is `complete`, `incomplete`, `rejected`, `not_loaded`, or `missing`, with a `detail` sentence.
 
 ## Emails
