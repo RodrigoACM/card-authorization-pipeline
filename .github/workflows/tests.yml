@@ -1,4 +1,4 @@
-name: Generator tests
+name: Pipeline tests
 
 on:
   pull_request:
@@ -25,4 +25,5 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements-dev.txt
       - run: python -m unittest -v

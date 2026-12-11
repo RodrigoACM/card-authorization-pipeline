@@ -4,11 +4,10 @@ A local data engineering project for synthetic card authorizations. Each input r
 
 ## Run the generator
 
-Use Python 3.12 or 3.14. The generator and tests use the standard library.
+Use Python 3.12 or 3.14. The generator itself uses the standard library.
 
 ```shell
 python generator.py --start 2026-01-02
-python -m unittest -v
 ```
 
 Use `--end` to generate an inclusive date range. The batch ID is stable for each date. To simulate a different payload for a date you already generated, use a separate output directory.
@@ -26,9 +25,29 @@ python generator.py --start 2026-01-02 --scenario low_volume --output generated-
 
 Repeat `--holiday YYYY-MM-DD` to apply the Sunday profile to specified holidays.
 
+## Start the local ingestion API
+
+Install the API and test dependencies in a project virtual environment:
+
+```shell
+python -m pip install -r requirements-dev.txt
+python -m unittest -v
+python -m uvicorn ingestion_api:app --host 127.0.0.1 --port 8000
+```
+
+In a second terminal, submit the JSON created above:
+
+```shell
+curl --header "Content-Type: application/json" \
+  --data-binary "@generated-data/authorizations-2026-01-02.json" \
+  http://127.0.0.1:8000/batches
+```
+
+The API writes into `landing/` by default. Set `AUTH_LANDING_DIR` to use a different directory. See the [batch contract](docs/batch-contract.md) for the manifest and replay rules.
+
 ## Project roadmap
 
-The first pull request covers generation and its tests. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for the API, landing zone, Airflow, dbt, PostgreSQL models, lineage, and Tableau.
+The foundation includes the generator, local API, and landing zone. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
 
 ## Resumo em português
 
