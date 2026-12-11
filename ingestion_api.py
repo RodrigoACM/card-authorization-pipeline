@@ -7,12 +7,23 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.openapi.docs import get_swagger_ui_html
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from airflow_trigger import BatchNotifier, DisabledNotifier, TriggerStatus, notifier_from_env
 from contract import AuthorizationBatch
 from landing import write_once
+
+
+# The API's tab icon: the pipeline's blue and orange split with an inbound arrow.
+FAVICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs><clipPath id="c"><rect x="2" y="2" width="60" height="60" rx="14"/></clipPath></defs>
+<g clip-path="url(#c)"><rect width="64" height="64" fill="#1b6dff"/><path d="M64 0V64H0Z" fill="#ff8a1f"/></g>
+<path d="M32 14V40M21 30L32 41L43 30" fill="none" stroke="#fff" stroke-width="5"
+ stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M18 48H46" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+</svg>"""
 
 
 class BatchReceipt(BaseModel):
@@ -27,7 +38,19 @@ class BatchReceipt(BaseModel):
 
 def create_app(landing_dir: Path, notifier: BatchNotifier | None = None) -> FastAPI:
     notifier = notifier or DisabledNotifier()
-    app = FastAPI(title="Card Authorization Ingestion", version="1.1")
+    app = FastAPI(title="Card Authorization Ingestion", version="1.1", docs_url=None)
+
+    @app.get("/docs", include_in_schema=False)
+    def docs():
+        return get_swagger_ui_html(
+            openapi_url=app.openapi_url, title=f"{app.title} · docs",
+            swagger_favicon_url="/favicon.svg",
+        )
+
+    @app.get("/favicon.svg", include_in_schema=False)
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return Response(FAVICON_SVG, media_type="image/svg+xml")
 
     @app.post(
         "/batches",

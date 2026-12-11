@@ -224,6 +224,7 @@ class PanelAppTest(PanelTestCase):
 
     def test_pages_and_reads(self):
         self.assertIn("Control panel", self.client.get("/").text)
+        self.assertEqual(self.client.get("/favicon.ico").headers["content-type"], "image/svg+xml")
         self.assertEqual(self.client.get("/api/overview").json()["database"], "autorizacoes_dev")
         self.assertEqual(len(self.client.get("/api/services").json()), 5)
         self.assertEqual(self.client.get("/api/batches/recent").json()[0]["batch_id"],

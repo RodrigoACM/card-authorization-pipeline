@@ -23,7 +23,9 @@ The panel is a FastAPI app with one static page, the same stack as the ingestion
 - **Services**: state, port, uptime, and restart count of each unit, with Restart and Logs buttons and Restart all.
 - **Send a daily batch**: generates one day with any generator scenario (`normal`, `low_volume`, `zero_amount`, `high_declines`) and posts it to the ingestion API, the same path as a real arrival. Holidays come from the dbt `holidays` seed, so a replayed day matches the file already landed. A different file for a landed day is refused unless *replace the landed file* is ticked; the old file then moves to `landing-replaced/` and the day reloads.
 - **Decline-rate rule**: the versions in `dbt/seeds/alert_rules.csv` and the one in effect on the latest landed day. *Add version* closes the open version the day before the new one starts and appends the new one; it refuses a start on or before the latest landed day, so published days keep their rule. The change takes effect after `dbt seed` or the next build, and should be committed through a pull request.
-- **Latest batches**: a read-only query (`default_transaction_read_only=on`) on the audit tables of `autorizacoes_dev`.
+- **Latest batches**: a read-only query (`default_transaction_read_only=on`) on the audit tables of `autorizacoes_dev`, with the latest day's volume and decline rate as indicators and two trend charts: authorizations per day, and the decline rate per day against the threshold in effect.
+
+The page uses one visual language: blue for data and healthy services, orange for actions and alerts. The panel, the ingestion API docs, and the dbt docs share a blue-and-orange favicon. dbt rewrites its page in `dbt/target/` every time `dbt docs serve` starts, so the unit runs [`ops/dbt-docs-favicon.sh`](../ops/dbt-docs-favicon.sh) right after it to point the page's (broken) icon link at ours. Airflow and Mailpit keep their own icons: changing them would mean patching installed packages, which an upgrade would undo. In the panel, every service and link has a matching icon instead.
 
 ### Development only
 
@@ -64,7 +66,7 @@ cd /mnt/c/Projetos/Pipeline
 bash ops/install.sh
 ```
 
-The script checks systemd, Mailpit, and the Airflow and dbt environments; creates `~/.venvs/pipeline-api` if it is missing and installs `requirements.txt` into it; writes the environment file and the units; enables the target; turns on *linger* (asks for the `sudo` password once), so the user services start when WSL boots without a login; and starts everything. Run it again after pulling changes to the units.
+The script checks systemd, Mailpit, and the Airflow and dbt environments; creates `~/.venvs/pipeline-api` if it is missing and installs `requirements.txt` into it; writes the environment file and the units; enables the target; turns on *linger* (asks for the `sudo` password once), so the user services start when WSL boots without a login; and starts everything. Run it again after pulling changes to the units: it re-renders them and restarts the stack.
 
 Open http://127.0.0.1:8090.
 
