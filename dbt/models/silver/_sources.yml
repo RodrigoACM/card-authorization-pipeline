@@ -9,3 +9,5 @@ sources:
     description: Pipeline run metadata written by Airflow.
     tables:
       - name: batch_loads
+      - name: batch_quality_results
+        description: Quality decisions recorded by Airflow. The latest one per batch decides publication.

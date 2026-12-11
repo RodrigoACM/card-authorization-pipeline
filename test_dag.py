@@ -30,18 +30,36 @@ class BatchDagTest(unittest.TestCase):
         self.assertIn("batch_id", self.dag.params)
         self.assertEqual(
             set(self.dag.task_dict),
-            {"load_bronze", "build_silver", "evaluate_quality", "ready_for_publication"},
+            {
+                "load_bronze", "build_silver", "evaluate_quality", "review_low_volume",
+                "record_review", "ready_for_publication",
+            },
         )
         self.assertEqual(self.dag.task_dict["load_bronze"].downstream_task_ids, {"build_silver"})
         self.assertEqual(
-            self.dag.task_dict["evaluate_quality"].downstream_task_ids, {"ready_for_publication"}
+            self.dag.task_dict["evaluate_quality"].downstream_task_ids,
+            {"review_low_volume", "ready_for_publication"},
         )
+
+    def test_low_volume_waits_for_a_reviewer_before_publication(self):
+        from airflow.providers.standard.operators.hitl import HITLOperator
+
+        review = self.dag.task_dict["review_low_volume"]
+        self.assertIsInstance(review, HITLOperator)
+        self.assertEqual(review.options, ["Approve", "Reject"])
+        self.assertEqual(list(review.serialized_params), ["comment"])
+        self.assertEqual(review.retries, 0)
+        self.assertEqual(review.downstream_task_ids, {"record_review"})
+        publication = self.dag.task_dict["ready_for_publication"]
+        self.assertEqual(publication.upstream_task_ids, {"evaluate_quality", "record_review"})
+        self.assertEqual(publication.trigger_rule, "none_failed_min_one_success")
 
     def test_tasks_retry_and_email_after_the_last_attempt(self):
         from pipeline_common import notify_failure
 
         for task in self.dag.tasks:
-            self.assertEqual(task.retries, 3, task.task_id)
+            expected_retries = 0 if task.task_id == "review_low_volume" else 3
+            self.assertEqual(task.retries, expected_retries, task.task_id)
             self.assertTrue(task.retry_exponential_backoff, task.task_id)
             callbacks = task.on_failure_callback
             callbacks = callbacks if isinstance(callbacks, list) else [callbacks]
