@@ -106,6 +106,19 @@ DROP SCHEMA audit CASCADE;
 DELETE FROM public.schema_migrations WHERE version = '001_bronze_and_audit';
 ```
 
+# Stored credentials
+
+`migrate.py`, `backfill_quality.py`, and dbt connect through libpq, which reads passwords from `~/.pgpass`. Create it once in WSL, so no command asks for the password. The file stays in your home directory, outside the repository, and only your user can read it:
+
+```bash
+cat > ~/.pgpass <<'PGPASS'
+127.0.0.1:5432:autorizacoes_dev:postgres:<password>
+PGPASS
+chmod 600 ~/.pgpass
+```
+
+Replace `<password>` with the real one. libpq ignores the file unless its mode is `600`. Each line is `host:port:database:user:password`. Add a line for `autorizacoes_prod` only when promoting to production. Airflow keeps its own copy of the password in the `authorization_pipeline_dev` connection.
+
 # Quality and Silver activation
 
 These steps add the Silver stage to the development environment. Steps Q1–Q3 write nothing to PostgreSQL. Steps Q4 and Q5 write to `autorizacoes_dev` only, and run only after the owner authorizes them.
@@ -148,7 +161,7 @@ Expected output: `Applied: 003_quality_and_arrival_audit`. It creates the `silve
 
 ## Q5. First Silver build (writes to `autorizacoes_dev`, needs authorization)
 
-Run one manual build over the 2026 history already in Bronze, with the variables from [running dbt](quality-silver.md#running-dbt):
+Run one manual build over the 2026 history already in Bronze. With [stored credentials](#stored-credentials), no variable is needed:
 
 ```bash
 ~/.venvs/dbt/bin/dbt build --project-dir /mnt/c/Projetos/Pipeline/dbt --profiles-dir /mnt/c/Projetos/Pipeline/dbt
@@ -168,8 +181,8 @@ Run one manual build over the 2026 history already in Bronze, with the variables
 Batches loaded before this stage have no row in `audit.batch_quality_results`, so the arrival check would report them as `not_loaded`. After step Q5, `backfill_quality.py` records the decision that `silver.batch_quality` holds for each of them, with the DAG ID `quality_backfill`. It changes nothing else, refuses any database other than `--expect-database`, and skips loads that already have a decision. Without `--apply` it only counts.
 
 ```bash
-~/.venvs/airflow/bin/python backfill_quality.py --database-url "postgresql://127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev
-~/.venvs/airflow/bin/python backfill_quality.py --database-url "postgresql://127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev --apply
+~/.venvs/airflow/bin/python backfill_quality.py --database-url "postgresql://postgres@127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev
+~/.venvs/airflow/bin/python backfill_quality.py --database-url "postgresql://postgres@127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev --apply
 ```
 
 Expected: `Dry run: 365 loads have no quality decision`, then `Recorded 365 accepted and 0 rejected decisions.` A second run records nothing.

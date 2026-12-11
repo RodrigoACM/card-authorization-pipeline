@@ -1,6 +1,7 @@
 # Connection settings come from the environment, never from this file.
-# Airflow sets them from the authorization_pipeline_dev connection. To run
-# dbt by hand, export the same variables first (see docs/quality-silver.md).
+# Airflow sets them from the authorization_pipeline_dev connection. By hand,
+# the defaults target autorizacoes_dev as postgres on 127.0.0.1:5432, and an
+# unset password lets libpq read it from ~/.pgpass (see docs/quality-silver.md).
 card_authorizations:
   target: pipeline
   outputs:
@@ -8,9 +9,9 @@ card_authorizations:
       type: postgres
       host: "{{ env_var('AUTH_DB_HOST', '127.0.0.1') }}"
       port: "{{ env_var('AUTH_DB_PORT', '5432') | int }}"
-      dbname: "{{ env_var('AUTH_DB_NAME') }}"
-      user: "{{ env_var('AUTH_DB_USER') }}"
-      password: "{{ env_var('DBT_ENV_SECRET_AUTH_DB_PASSWORD') }}"
+      dbname: "{{ env_var('AUTH_DB_NAME', 'autorizacoes_dev') }}"
+      user: "{{ env_var('AUTH_DB_USER', 'postgres') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_AUTH_DB_PASSWORD', '') }}"
       schema: silver
       threads: 4
       connect_timeout: 10

@@ -108,13 +108,13 @@ uv pip install --python ~/.venvs/dbt/bin/python -r requirements-dbt.txt
 export AUTH_DBT_BIN="$HOME/.venvs/dbt/bin/dbt"   # in the shell that starts Airflow
 ```
 
-To run dbt by hand, set the variables that `dbt/profiles.yml` reads. The password variable uses dbt's secret prefix, so dbt masks it in its logs:
+To run dbt by hand, store the password once in a [password file](https://www.postgresql.org/docs/current/libpq-pgpass.html), as in [stored credentials](dev-activation-runbook.md#stored-credentials). `dbt/profiles.yml` then needs no variables: it defaults to `autorizacoes_dev` as `postgres` on `127.0.0.1:5432`, and an unset password lets libpq read `~/.pgpass`.
 
 ```bash
-export AUTH_DB_HOST=127.0.0.1 AUTH_DB_PORT=5432 AUTH_DB_NAME=autorizacoes_dev AUTH_DB_USER=<user>
-read -s DBT_ENV_SECRET_AUTH_DB_PASSWORD && export DBT_ENV_SECRET_AUTH_DB_PASSWORD
 ~/.venvs/dbt/bin/dbt build --project-dir dbt --profiles-dir dbt
 ```
+
+To target another user, port, or database, set `AUTH_DB_USER`, `AUTH_DB_PORT`, or `AUTH_DB_NAME`. `DBT_ENV_SECRET_AUTH_DB_PASSWORD`, used by Airflow, takes precedence over the password file. dbt masks it in its logs.
 
 ## Tests
 
