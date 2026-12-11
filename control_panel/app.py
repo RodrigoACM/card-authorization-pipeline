@@ -58,7 +58,10 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
         host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
         if host not in ALLOWED_HOSTS and host != "testserver":
             return JSONResponse({"detail": "Unknown host."}, status_code=400)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
     @app.exception_handler(TargetNotAllowed)
     async def target_not_allowed(request, error):
@@ -66,7 +69,8 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
 
     @app.get("/", include_in_schema=False)
     def index():
-        return FileResponse(STATIC / "index.html")
+        # Always revalidate, so a pulled update shows on the next plain reload.
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/favicon.svg", include_in_schema=False)
     @app.get("/favicon.ico", include_in_schema=False)
