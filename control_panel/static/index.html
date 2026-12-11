@@ -13,7 +13,7 @@
     --ink: #e8eefc; --muted: #8a97b4; --faint: #5d6a88;
     --blue: #2ea8ff; --blue-deep: #1b6dff; --blue-glow: rgba(46, 168, 255, .45);
     --orange: #ff8a1f; --orange-deep: #ff5a1f; --orange-glow: rgba(255, 138, 31, .45);
-    --bad: #ff4d5e; --radius: 14px;
+    --bad: #ff4d5e; --good: #2fd27a; --radius: 14px;
   }
   * { box-sizing: border-box; }
   body {
@@ -80,9 +80,13 @@
   .kpi .value.orange { color: var(--orange); text-shadow: 0 0 22px var(--orange-glow); }
   .kpi .value small { font-size: 16px; color: var(--muted); font-weight: 600; text-shadow: none; }
   .kpi .sub { font-size: 12px; color: var(--muted); }
+  .delta { font-weight: 700; }
+  .delta.up { color: var(--good); }
+  .delta.down { color: var(--bad); }
+  .delta.flat { color: var(--muted); }
 
   .chart { position: relative; }
-  .chart svg { display: block; width: 100%; height: 150px; overflow: visible; }
+  .chart svg { display: block; width: 100%; height: 170px; overflow: visible; }
   .chart .axis text { fill: var(--faint); font-size: 10px; }
   .chart .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
   .chart .tip { position: absolute; pointer-events: none; transform: translate(-50%, -125%); background: #0a1120;
@@ -91,7 +95,8 @@
   .chart .tip b { display: block; font-size: 13px; color: var(--ink); }
   .chart-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
 
-  .services { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  .services { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .svc-alert { font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--bad); font-weight: 600; }
   .svc { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: rgba(7, 11, 20, .45); }
   .svc.ok { border-color: rgba(46,168,255,.3); }
   .svc.down { border-color: rgba(255,77,94,.45); box-shadow: 0 0 22px -8px rgba(255,77,94,.6); }
@@ -162,10 +167,11 @@
   .ico.orange svg { stroke: var(--orange); }
   .svc-head { display: flex; gap: 10px; align-items: center; min-width: 0; }
   .link-head { display: flex; gap: 10px; align-items: center; }
-  .scenario-guide { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-top: 16px; }
-  .scenario-guide div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: rgba(7,11,20,.45); font-size: 12px; color: var(--muted); }
-  .scenario-guide b { display: block; font-size: 13px; margin-bottom: 3px; }
-  .scenario-guide .blue b { color: var(--blue); } .scenario-guide .orange b { color: var(--orange); }
+  .scenario-group { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .scenario-group > b { width: 118px; font-size: 11px; letter-spacing: .8px; text-transform: uppercase; color: var(--faint); }
+  .expected { margin-top: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+              background: rgba(7,11,20,.45); font-size: 13px; color: var(--muted); }
+  .expected b { color: var(--ink); }
   .rule-now { display: flex; gap: 14px; align-items: baseline; margin-bottom: 14px; }
   .rule-now .big { font-size: 38px; font-weight: 700; color: var(--orange); text-shadow: 0 0 22px var(--orange-glow); line-height: 1; }
   pre.logs { max-height: 340px; overflow: auto; font: 12px/1.4 ui-monospace, Consolas, monospace; margin: 14px 0 0;
@@ -188,22 +194,17 @@
 </header>
 
 <main>
-  <section class="card glow-blue kpi span-3">
-    <div class="label">Services up</div>
-    <div class="value blue" id="kpi-services">–</div>
-    <div class="sub" id="kpi-services-sub">&nbsp;</div>
-  </section>
-  <section class="card kpi span-3">
+  <section class="card glow-blue kpi span-4">
     <div class="label">Latest reference date</div>
     <div class="value" id="kpi-date">–</div>
     <div class="sub" id="kpi-date-sub">&nbsp;</div>
   </section>
-  <section class="card glow-orange kpi span-3">
+  <section class="card glow-orange kpi span-4">
     <div class="label">Decline rate, latest day</div>
     <div class="value orange" id="kpi-decline">–</div>
     <div class="sub" id="kpi-decline-sub">&nbsp;</div>
   </section>
-  <section class="card kpi span-3">
+  <section class="card kpi span-4">
     <div class="label">Authorizations, latest day</div>
     <div class="value blue" id="kpi-volume">–</div>
     <div class="sub" id="kpi-volume-sub">&nbsp;</div>
@@ -222,7 +223,7 @@
   </section>
 
   <section class="card span-12">
-    <h2>Services
+    <h2><span style="display:flex;gap:12px;align-items:center">Services <span class="pill blue" id="services-up">–</span><span class="svc-alert" id="services-sub"></span></span>
       <span style="display:flex;gap:8px">
         <button id="refresh">Refresh</button>
         <button class="action" id="restart-all">Restart all</button>
@@ -236,21 +237,19 @@
     <h2><span class="accent-orange">Send a daily batch</span><span class="pill blue plain">dev only</span></h2>
     <form id="batch-form">
       <label>Reference date <input type="date" name="reference_date" required min="2026-01-01" max="2027-12-31"></label>
-      <div>
-        <div class="field-title">Scenario</div>
-        <div class="scenarios" id="scenarios"></div>
-      </div>
+      <label>Delivery
+        <select name="delivery">
+          <option value="api">Ingestion API (checks the contract)</option>
+          <option value="landing">Straight to landing (bypasses the API)</option>
+        </select>
+      </label>
       <label class="inline"><input type="checkbox" name="replace"> replace the landed file</label>
       <button class="primary" type="submit">Generate and send</button>
+      <div style="flex-basis:100%"><div id="scenarios"></div></div>
     </form>
+    <div class="expected" id="expected"></div>
     <p class="note">Generator → ingestion API → landing → Airflow, through <code>authorization_pipeline_dev</code>. The DAG writes the day to
       <code>autorizacoes_dev</code>. A different file for a day already landed is refused unless you replace it; the old file moves to <code>landing-replaced/</code>.</p>
-    <div class="scenario-guide">
-      <div class="blue"><b>normal</b>Baseline day, about 85% approved. Published.</div>
-      <div class="orange"><b>low_volume</b>About 28% of the expected volume. Waits for your review in Airflow.</div>
-      <div class="orange"><b>zero_amount</b>Approved groups with a zero amount. Rejected and quarantined, with an email.</div>
-      <div class="orange"><b>high_declines</b>About 65% declined. Published; alerts only where the threshold is 60%.</div>
-    </div>
     <div class="result" id="batch-result"></div>
   </section>
 
@@ -290,7 +289,12 @@ const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmtInt = (n) => n == null ? "–" : Number(n).toLocaleString("en-US");
 const fmtPct = (r, d = 1) => r == null ? "–" : (Number(r) * 100).toFixed(d) + "%";
-const RISKY = new Set(["low_volume", "zero_amount", "high_declines"]);
+let expected = {};
+function showExpected() {
+  const form = $("batch-form");
+  const scenario = new FormData(form).get("scenario") || "normal";
+  $("expected").innerHTML = `<b>${esc(scenario)}</b> · expected: ${esc(expected[scenario] || "")}`;
+}
 let currentRules = [];
 const ICONS = {
   airflow: ["blue", '<path d="M12 12c0-4 2-7 5-7 0 3-2 6-5 7zM12 12c4 0 7 2 7 5-3 0-6-2-7-5zM12 12c0 4-2 7-5 7 0-3 2-6 5-7zM12 12c-4 0-7-2-7-5 3 0 6 2 7 5z"/>'],
@@ -335,9 +339,20 @@ async function loadOverview() {
   $("links").innerHTML = o.links.map((l) => l.url
     ? `<a class="link" href="${esc(l.url)}" target="_blank" rel="noopener"><div class="link-head">${icon(LINK_ICONS[l.label])}<b>${esc(l.label)}</b></div><span>${esc(l.url.replace(/^https?:\/\//, ""))}</span></a>`
     : `<div class="link disabled"><div class="link-head">${icon(LINK_ICONS[l.label])}<b>${esc(l.label)}</b></div><span>not set</span></div>`).join("");
-  $("scenarios").innerHTML = o.scenarios.map((s, i) => `<label class="inline">
-      <input type="radio" name="scenario" value="${esc(s)}" ${i === 0 ? "checked" : ""} class="${RISKY.has(s) ? "risky" : ""}">
-      <span>${esc(s)}</span></label>`).join("");
+  expected = o.expected;
+  const groups = [
+    ["Operational", ["normal", "low_volume", "high_declines"]],
+    ["Invalid records", ["zero_amount", "duplicate_key", "unknown_code", "status_mismatch"]],
+    ["Broken file", ["extra_column", "null_values", "wrong_type", "invalid_batch_key"]],
+  ];
+  const known = new Set(groups.flatMap(([, names]) => names));
+  const others = o.scenarios.filter((s) => !known.has(s));
+  if (others.length) groups.push(["Other", others]);
+  $("scenarios").innerHTML = groups.map(([title, names]) => `<div class="scenario-group"><b>${esc(title)}</b>
+    <div class="scenarios">${names.filter((s) => o.scenarios.includes(s)).map((s) => `<label class="inline">
+      <input type="radio" name="scenario" value="${esc(s)}" ${s === "normal" ? "checked" : ""} class="${s === "normal" ? "" : "risky"}">
+      <span>${esc(s)}</span></label>`).join("")}</div></div>`).join("");
+  showExpected();
 }
 
 /* services */
@@ -357,10 +372,10 @@ function since(text) {
 async function loadServices() {
   const rows = await api("/api/services");
   const up = rows.filter((s) => serviceState(s)[0] === "ok").length;
-  $("kpi-services").innerHTML = `${up}<small> / ${rows.length}</small>`;
-  $("kpi-services").className = "value " + (up === rows.length ? "blue" : "orange");
+  $("services-up").textContent = `${up} / ${rows.length} running`;
+  $("services-up").className = "pill " + (up === rows.length ? "blue" : "orange");
   const down = rows.filter((s) => serviceState(s)[0] !== "ok").map((s) => s.label);
-  $("kpi-services-sub").textContent = down.length ? "Needs attention: " + down.join(", ") : "All systemd units active and listening";
+  $("services-sub").textContent = down.length ? "Needs attention: " + down.join(", ") : "";
   $("services").innerHTML = rows.map((s) => {
     const [cls, pill, text] = serviceState(s);
     return `<div class="svc ${cls}">
@@ -403,15 +418,17 @@ $("restart-all").onclick = async () => {
 };
 
 /* batch trigger */
+$("batch-form").addEventListener("change", showExpected);
 $("batch-form").onsubmit = async (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
-  const body = { reference_date: form.get("reference_date"), scenario: form.get("scenario") || "normal", replace: form.get("replace") === "on" };
+  const body = { reference_date: form.get("reference_date"), scenario: form.get("scenario") || "normal",
+                 replace: form.get("replace") === "on", delivery: form.get("delivery") };
   if (body.replace && !confirm(`Move the landed file for ${body.reference_date} aside and reload the day in autorizacoes_dev?`)) return;
   show("batch-result", "Generating and sending…");
   try {
     const r = await api("/api/batches", { method: "POST", body });
-    show("batch-result", r, r.outcome !== "sent");
+    show("batch-result", r, !["sent", "landed", "already_landed"].includes(r.outcome));
     setTimeout(loadBatches, 1500);
   } catch (e) { show("batch-result", String(e.message || e), true); }
 };
@@ -444,8 +461,19 @@ $("rule-form").onsubmit = async (event) => {
 };
 
 /* charts: inline SVG, one measure each, crosshair tooltip */
-function lineChart(el, points, { color, glowId, format, axisFormat, threshold }) {
-  const W = 600, H = 150, L = 44, R = 8, T = 10, B = 20;
+const chartData = new Map();
+function lineChart(el, points, options) {
+  chartData.set(el, [points, options]);
+  drawChart(el, points, options);
+}
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => chartData.forEach(([p, o], el) => drawChart(el, p, o)), 150);
+});
+/* Drawn at the container's real pixel width, so text and lines never stretch. */
+function drawChart(el, points, { color, glowId, format, axisFormat, threshold }) {
+  const W = Math.max(320, Math.round(el.clientWidth)), H = 170, L = 46, R = 12, T = 12, B = 24;
   if (points.length < 2) { el.innerHTML = `<p class="note">Not enough loads to draw a trend yet.</p>`; return; }
   const values = points.map((p) => p.v).concat(threshold ? points.map((p) => p.t).filter((t) => t != null) : []);
   const lo = 0, hi = Math.max(...values) * 1.12 || 1;
@@ -457,9 +485,9 @@ function lineChart(el, points, { color, glowId, format, axisFormat, threshold })
   const thresholdPath = threshold
     ? points.map((p, i) => p.t == null ? "" : `${i && points[i - 1].t != null ? "L" : "M"}${x(i).toFixed(1)},${y(p.t).toFixed(1)}`).join("")
     : "";
-  const every = Math.max(1, Math.ceil(points.length / 6));
+  const every = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor((W - L - R) / 70))));
   el.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(el.dataset.label || "")}">
+    <svg viewBox="0 0 ${W} ${H}" role="img" width="${W}" height="${H}" aria-label="${esc(el.dataset.label || "")}">
       <defs>
         <linearGradient id="${glowId}-fill" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/>
@@ -478,16 +506,16 @@ function lineChart(el, points, { color, glowId, format, axisFormat, threshold })
       <line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="#e8eefc" stroke-opacity=".35" vector-effect="non-scaling-stroke" visibility="hidden"/>
       <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" class="hit"/>
     </svg>
-    ${points.map((p, i) => p.alert ? `<span class="alert-dot" style="position:absolute;left:${(x(i) / W) * 100}%;top:${(y(p.v) / H) * 150}px;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:${color};box-shadow:0 0 10px ${color};border:2px solid #0f1626"></span>` : "").join("")}
+    ${points.map((p, i) => p.alert ? `<span class="alert-dot" style="position:absolute;left:${x(i)}px;top:${y(p.v)}px;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:${color};box-shadow:0 0 10px ${color};border:2px solid #0f1626"></span>` : "").join("")}
     <span class="hover-dot" style="position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:${color};border:2px solid #0f1626;display:none;pointer-events:none"></span>
     <div class="tip"></div>`;
   const svg = el.querySelector("svg"), tip = el.querySelector(".tip");
   const cross = svg.querySelector(".cross"), dot = el.querySelector(".hover-dot");
   svg.querySelector(".hit").addEventListener("mousemove", (ev) => {
     const box = svg.getBoundingClientRect();
-    const px = ((ev.clientX - box.left) / box.width) * W;
+    const px = ev.clientX - box.left;
     const i = Math.max(0, Math.min(points.length - 1, Math.round(((px - L) / (W - L - R)) * (points.length - 1))));
-    const p = points[i], left = (x(i) / W) * box.width, top = (y(p.v) / H) * box.height;
+    const p = points[i], left = x(i), top = y(p.v);
     cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
     dot.style.display = "block"; dot.style.left = left + "px"; dot.style.top = top + "px";
     tip.style.display = "block"; tip.style.left = left + "px"; tip.style.top = top + "px";
@@ -533,13 +561,18 @@ async function loadBatches() {
   $("kpi-date").textContent = latest.reference_date;
   $("kpi-date-sub").innerHTML = qualityPill(latest);
   $("kpi-volume").textContent = latest.loaded_authorization_count != null ? Math.round(latest.loaded_authorization_count / 1000) + "k" : "–";
-  $("kpi-volume-sub").textContent = prev && prev.loaded_authorization_count && latest.loaded_authorization_count
-    ? `${latest.loaded_authorization_count >= prev.loaded_authorization_count ? "▲" : "▼"} ${fmtPct(Math.abs(latest.loaded_authorization_count / prev.loaded_authorization_count - 1))} vs ${prev.reference_date}`
-    : fmtInt(latest.loaded_authorization_count) + " authorizations";
+  if (prev && prev.loaded_authorization_count && latest.loaded_authorization_count) {
+    const change = latest.loaded_authorization_count / prev.loaded_authorization_count - 1;
+    const [cls, arrow] = Math.abs(change) < 0.0005 ? ["flat", "●"] : change > 0 ? ["up", "▲"] : ["down", "▼"];
+    $("kpi-volume-sub").innerHTML = `<span class="delta ${cls}">${arrow} ${esc(fmtPct(Math.abs(change)))}</span> vs ${esc(prev.reference_date)}`;
+  } else {
+    $("kpi-volume-sub").textContent = fmtInt(latest.loaded_authorization_count) + " authorizations";
+  }
   const rule = ruleOn(latest.reference_date);
   $("kpi-decline").textContent = fmtPct(latest.decline_rate);
-  $("kpi-decline-sub").textContent = rule
-    ? `Threshold ${Math.round(rule.threshold * 100)}% (${rule.rule_version}) · ${latest.decline_rate > rule.threshold ? "above: alert" : "below: no alert"}`
+  $("kpi-decline-sub").innerHTML = rule
+    ? `Threshold ${Math.round(rule.threshold * 100)}% (${esc(rule.rule_version)}) · ${latest.decline_rate > rule.threshold
+        ? '<span class="delta down">▲ above: alert</span>' : '<span class="delta up">● below: no alert</span>'}`
     : "No rule in effect";
 
   $("volume-range").textContent = days.length > 1 ? `${days[0].reference_date} → ${latest.reference_date}` : "";

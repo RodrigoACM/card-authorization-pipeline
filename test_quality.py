@@ -164,6 +164,10 @@ class SilverPostgresTest(unittest.TestCase):
             "low_volume_approved": generate_batch(date(2026, 2, 2), scenario="low_volume"),
             "low_volume_rejected": generate_batch(date(2026, 2, 9), scenario="low_volume"),
             "monday_after": generate_batch(date(2026, 2, 16)),
+            # Invalid records that pass the contract: Silver quarantines each batch.
+            "duplicate_key": generate_batch(date(2026, 3, 10), scenario="duplicate_key"),
+            "unknown_code": generate_batch(date(2026, 3, 11), scenario="unknown_code"),
+            "status_mismatch": generate_batch(date(2026, 3, 12), scenario="status_mismatch"),
         }
         cls.batches = batches
         cls.loads = {}
@@ -246,6 +250,20 @@ class SilverPostgresTest(unittest.TestCase):
         outcome = self.decide("zero_amount")
         self.assertFalse(outcome.accepted)
         self.assertEqual(outcome.rejection_reasons, ("approved_zero_amount",))
+
+    def test_invalid_record_scenarios_are_quarantined_and_rejected(self):
+        expected = {
+            "duplicate_key": "duplicate_grain",
+            "unknown_code": "unknown_response_code",
+            "status_mismatch": "status_mismatch",
+        }
+        for name, reason in expected.items():
+            with self.subTest(name=name):
+                status, reasons, silver_rows, quarantined, _ = self.quality(name)
+                self.assertEqual((status, silver_rows), ("invalid", 0))
+                self.assertIn(reason, reasons)
+                self.assertEqual(quarantined, self.batches[name]["row_count"])
+                self.assertFalse(self.decide(name).accepted)
 
     def test_decline_spike_is_valid_data_and_never_rejected(self):
         outcome = self.decide("high_declines")
@@ -409,10 +427,11 @@ class SilverPostgresTest(unittest.TestCase):
         )
 
         applied = backfill(self.conn, database, apply=True)
-        # zero_amount and tampered are rejected, the two low-volume Mondays wait
-        # for review, and the other eight are accepted.
+        # zero_amount, tampered, and the three invalid-record scenarios are
+        # rejected, the two low-volume Mondays wait for review, and the other
+        # eight are accepted.
         self.assertEqual(
-            (applied["accepted"], applied["rejected"], applied["pending_review"]), (8, 2, 2)
+            (applied["accepted"], applied["rejected"], applied["pending_review"]), (8, 5, 2)
         )
         self.assertEqual(backfill(self.conn, database, apply=True)["pending"], 0)
         dag_ids = self.conn.execute(
