@@ -33,14 +33,14 @@ The receipt's `pipeline_trigger` field reports `triggered`, `already_triggered`,
 
 ## The DAG
 
-`dags/authorization_batch_bronze.py` has no schedule. Its single task, `load_bronze`, calls `bronze.run_bronze_load`:
+`dags/authorization_batch_bronze.py` has no schedule. Its first task, `load_bronze`, calls `bronze.run_bronze_load`. The tasks that follow build Silver and decide quality, as described in [data quality and Silver](quality-silver.md).
 
 1. Insert an `audit.batch_loads` row with status `running`.
-2. Read the landed file, check the announced SHA-256, and validate it against contract v1.
+2. Read the landed file, check the announced SHA-256, and validate it against contract v2.
 3. In one transaction, with an advisory lock on the batch ID: delete the batch's Bronze rows, insert one row per record, recount the rows and authorizations from the table, and compare them with the manifest.
 4. Mark the audit row `loaded` with the declared and loaded totals, or `failed` with the error. The audit row is written outside the Bronze transaction, so a failure is recorded and the previous Bronze rows remain.
 
-Reprocessing a batch replaces its rows and adds an audit row, so Bronze never holds duplicates. The audit keeps the history. Data quality rules, such as zero authorized amounts or low volume, belong to the next stage: a contract-valid batch lands in Bronze as it is.
+Reprocessing a batch replaces its rows and adds an audit row, so Bronze never holds duplicates. The audit keeps the history. Data quality rules, such as zero requested amounts in approved groups, run in Silver: a contract-valid batch lands in Bronze as it is. A file that breaks the contract or its announced hash fails `load_bronze` at once, without retries, and sends a "Rejected load" email.
 
 | Airflow setting | Purpose |
 |---|---|

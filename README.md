@@ -49,13 +49,17 @@ The API writes into `landing/` by default. Set `AUTH_LANDING_DIR` to use a diffe
 
 Set `AIRFLOW_API_URL`, `AIRFLOW_API_USERNAME`, and `AIRFLOW_API_PASSWORD` before starting the API, and each newly landed batch triggers the `authorization_batch_bronze` DAG. The DAG loads the file into `bronze.authorization_records` and records the attempt in `audit.batch_loads`. Create those tables with `migrate.py`, which only runs against the database named in `--expect-database`. See [batch arrival, Bronze, and audit](docs/airflow-bronze.md) for the settings, the tables, and the tests.
 
+## Build Silver and check quality
+
+After each Bronze load, the same DAG runs `dbt build` on the [`dbt/`](dbt) project: it standardizes Silver, translates response codes, adds calendar attributes and rates, runs the critical tests, and quarantines invalid batches. The quality decision for each load goes to `audit.batch_quality_results`, and only an accepted batch reaches the publication gate. A daily DAG checks at 07:00 (São Paulo) that the previous day arrived complete. Failures and rejections send email to a local test SMTP inbox. See [data quality and Silver](docs/quality-silver.md).
+
 ## Project roadmap
 
 The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions. The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
 
 
-The foundation includes the generator, local API, landing zone, the arrival trigger, and the Bronze load with its audit. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
+The foundation includes the generator, local API, landing zone, the arrival trigger, the Bronze load with its audit, and the Silver layer with its quality checks. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
 
 ## Resumo em português
 
-Projeto de portfólio com autorizações de cartão fictícias, geradas sinteticamente, com ingestão incremental, testes de qualidade e rastreabilidade. A execução, o banco e o Tableau ficam locais. Este repositório reúne código, testes e documentação.
+Projeto de portfólio com autorizações de cartão fictícias, geradas sinteticamente, com ingestão incremental, testes de qualidade e rastreabilidade. Cada lote passa por Bronze (Python) e Silver (dbt); lotes inválidos vão para quarentena e não são publicados, enquanto picos de negativas em dados válidos seguem publicados. A execução, o banco e o Tableau ficam locais. Este repositório reúne código, testes e documentação.

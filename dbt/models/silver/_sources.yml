@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: Landed batches as typed rows, written by the Airflow Bronze load.
+    tables:
+      - name: authorization_records
+  - name: audit
+    description: Pipeline run metadata written by Airflow.
+    tables:
+      - name: batch_loads

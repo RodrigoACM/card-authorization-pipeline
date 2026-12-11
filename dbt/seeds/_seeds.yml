@@ -1,0 +1,18 @@
+version: 2
+
+seeds:
+  - name: response_codes
+    description: Fictional response codes, their description, and the status each code implies.
+    columns:
+      - name: response_code
+        data_tests: [unique, not_null]
+  - name: card_variants
+    description: Card variants offered by both brands, with the short label used in reports.
+    columns:
+      - name: card_variant
+        data_tests: [unique, not_null]
+  - name: holidays
+    description: Holidays of the 2026 history and the 2027 demo, including Good Friday and Carnival.
+    columns:
+      - name: holiday_date
+        data_tests: [unique, not_null]
