@@ -51,6 +51,9 @@ Set `AIRFLOW_API_URL`, `AIRFLOW_API_USERNAME`, and `AIRFLOW_API_PASSWORD` before
 
 ## Project roadmap
 
+The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions. The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
+
+
 The foundation includes the generator, local API, landing zone, the arrival trigger, and the Bronze load with its audit. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
 
 ## Resumo em português
