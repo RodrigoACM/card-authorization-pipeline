@@ -22,7 +22,12 @@ batch ID and the SHA-256 of the landed bytes.
 5. ``record_review`` writes the answer to ``audit.batch_reviews`` and the final
    decision to ``audit.batch_quality_results``. A rejection is emailed and
    skips publication.
-6. ``ready_for_publication`` marks the gate that Gold will use.
+6. ``ready_for_publication`` is the gate: only an accepted batch passes.
+7. ``publish_gold`` runs ``dbt build`` for the Gold models and their tests,
+   reads the day's decline rate against the rule in effect on its reference
+   date, and audits the publication in ``audit.batch_publications``. A decline
+   rate above the threshold is published with an "Operational anomaly
+   published" email; it never blocks publication.
 
 Every task retries transient errors three times with exponential backoff.
 After the last attempt fails, an email goes to the local test SMTP inbox.
@@ -76,7 +81,7 @@ previous published output remains available. Either answer is recorded in
     catchup=False,
     max_active_tasks=4,
     default_args=DEFAULT_ARGS,
-    tags=["authorizations", "bronze", "silver"],
+    tags=["authorizations", "bronze", "silver", "gold"],
     params={
         "batch_id": Param(
             type="string",
@@ -246,11 +251,64 @@ def authorization_batch_bronze():
 
     @task(trigger_rule="none_failed_min_one_success")
     def ready_for_publication() -> dict:
-        # Gold publication arrives in a later stage. Reaching this task means
-        # the batch passed the critical tests and its latest quality decision
-        # is accepted, either directly or by a reviewer. Its only upstream
-        # tasks are the two decision points, so a skipped decision skips it.
+        # Reaching this task means the batch passed the critical tests and its
+        # latest quality decision is accepted, either directly or by a
+        # reviewer. Its only upstream tasks are the two decision points, so a
+        # skipped decision skips it, and publish_gold with it.
         return get_current_context()["ti"].xcom_pull(task_ids="build_silver")
+
+    @task(execution_timeout=timedelta(minutes=30))
+    def publish_gold(load: dict) -> dict:
+        from bronze import code_revision
+        from notifications import send_notification
+        from pipeline_common import connection_settings
+        from publication import (
+            decline_alert_notification, publish_gold as run_publish, read_publication,
+            record_publication,
+        )
+        from quality import DbtFailure, StaleLoad, dbt_environment
+
+        context = get_current_context()
+        env = dbt_environment(**connection_settings())
+        with connect() as conn:
+            try:
+                output = run_publish(conn, env)
+            except DbtFailure as error:
+                raise AirflowFailException(str(error)) from error
+            print(output[-4000:])
+            try:
+                outcome = read_publication(conn, load["batch_id"], load["load_id"])
+            except StaleLoad as error:
+                raise AirflowSkipException(str(error)) from error
+            alert_status = "not_needed"
+            if outcome.is_decline_alert:
+                try:
+                    send_notification(decline_alert_notification(outcome))
+                    alert_status = "sent"
+                except Exception as error:  # Publication stands; the audit says so.
+                    print(f"Could not send the decline alert email: {error}")
+                    alert_status = "send_failed"
+            record_publication(
+                conn,
+                outcome,
+                alert_status=alert_status,
+                dag_id=DAG_ID,
+                dag_run_id=context["dag_run"].run_id,
+                revision=code_revision(REPOSITORY),
+            )
+        print(
+            f"{outcome.batch_id}: published, decline_rate={outcome.decline_rate}, "
+            f"threshold={outcome.decline_rate_threshold} ({outcome.decline_rule_version}), "
+            f"alert={alert_status}"
+        )
+        return {
+            "batch_id": outcome.batch_id,
+            "reference_date": outcome.reference_date.isoformat(),
+            "decline_rate": outcome.decline_rate,
+            "decline_rate_threshold": outcome.decline_rate_threshold,
+            "decline_rule_version": outcome.decline_rule_version,
+            "alert_status": alert_status,
+        }
 
     load = load_bronze()
     silver = build_silver(load)
@@ -259,6 +317,7 @@ def authorization_batch_bronze():
     reviewed = record_review(silver)
     decision >> [review_low_volume, publication]
     review_low_volume >> reviewed >> publication
+    publish_gold(publication)
 
 
 authorization_batch_bronze_dag = authorization_batch_bronze()

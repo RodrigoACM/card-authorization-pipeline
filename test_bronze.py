@@ -77,7 +77,7 @@ class BronzeLoadPostgresTest(unittest.TestCase):
 
     def setUp(self):
         self.conn.execute(
-            "TRUNCATE bronze.authorization_records, audit.batch_quality_results, "
+            "TRUNCATE bronze.authorization_records, audit.batch_publications, audit.batch_quality_results, "
             "audit.arrival_checks, audit.batch_reviews, audit.batch_loads"
         )
         self.landing_dir = Path(self.enterContext(TemporaryDirectory()))

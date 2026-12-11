@@ -58,7 +58,7 @@ Emails go to a local test SMTP server with a capture inbox, so the demo can show
 | Start of history (2026-01-01) | 70% |
 | 2027-02-01 | 60% |
 
-The rule in effect on the batch's reference date applies, including on reprocessing. The demo uses two days with a 65% decline rate, one in each period: only the February day shows **Possible authorization issue** in the report title. Gold records the rate, the threshold, and the rule version applied to each day.
+The rules are versioned in the dbt seed [`alert_rules.csv`](../dbt/seeds/alert_rules.csv) as `decline_rate_v1` and `decline_rate_v2`. The rule in effect on the batch's reference date applies, including on reprocessing. The demo uses two days with a 65% decline rate, one in each period: only the February day shows **Possible authorization issue** in the report title. Gold records the rate, the threshold, and the rule version applied to each day.
 
 ## Layers
 

@@ -86,14 +86,23 @@ def run_dbt(
     raise DbtError(f"dbt {' '.join(command)} stopped with exit code {result.returncode}:\n{tail}")
 
 
-def build_silver(conn, env: dict[str, str], **run_options) -> str:
-    """Run ``dbt build`` while holding a session advisory lock, so concurrent
-    DAG runs never rebuild the Silver tables at the same time."""
+# Gold is published only after the quality decision, by publication.py.
+SILVER_BUILD = ("build", "--exclude", "tag:gold")
+
+
+def run_dbt_locked(conn, command: tuple[str, ...], env: dict[str, str], **run_options) -> str:
+    """Run dbt while holding a session advisory lock, so concurrent DAG runs
+    never rebuild the same tables at the same time."""
     conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (DBT_LOCK_KEY,))
     try:
-        return run_dbt(("build",), env=env, **run_options)
+        return run_dbt(command, env=env, **run_options)
     finally:
         conn.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (DBT_LOCK_KEY,))
+
+
+def build_silver(conn, env: dict[str, str], **run_options) -> str:
+    """Run ``dbt build`` for seeds, Silver, and their tests, without Gold."""
+    return run_dbt_locked(conn, SILVER_BUILD, env, **run_options)
 
 
 @dataclass(frozen=True)
