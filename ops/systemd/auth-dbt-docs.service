@@ -12,6 +12,8 @@ WorkingDirectory=@REPO_DIR@/dbt
 # generated docs if PostgreSQL is not up yet.
 ExecStartPre=-%h/.venvs/dbt/bin/dbt docs generate --project-dir @REPO_DIR@/dbt --profiles-dir @REPO_DIR@/dbt
 ExecStart=%h/.venvs/dbt/bin/dbt docs serve --project-dir @REPO_DIR@/dbt --profiles-dir @REPO_DIR@/dbt --host 127.0.0.1 --port 8081 --no-browser
+# Adds the pipeline favicon once serve has copied its page into dbt/target.
+ExecStartPost=-/usr/bin/env bash @REPO_DIR@/ops/dbt-docs-favicon.sh
 TimeoutStartSec=300
 Restart=on-failure
 RestartSec=10

@@ -4,113 +4,308 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Card Authorization Pipeline · Control panel</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
-  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --ink:#1d232b; --muted:#5f6b7a;
-          --line:#dde2e8; --ok:#1f8a4c; --warn:#b26a00; --bad:#c0392b; --accent:#2f5fd0; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#14181d; --card:#1c2128; --ink:#e6e9ed; --muted:#9aa5b1; --line:#2c333c;
-            --ok:#3fbf73; --warn:#e0a03a; --bad:#e8675a; --accent:#7aa2ff; }
+  /* Blue carries data and health; orange carries actions and alerts. */
+  :root {
+    color-scheme: dark;
+    --bg: #070b14; --panel: #0f1626; --panel-2: #131c30; --line: #1f2a42; --line-2: #2a3856;
+    --ink: #e8eefc; --muted: #8a97b4; --faint: #5d6a88;
+    --blue: #2ea8ff; --blue-deep: #1b6dff; --blue-glow: rgba(46, 168, 255, .45);
+    --orange: #ff8a1f; --orange-deep: #ff5a1f; --orange-glow: rgba(255, 138, 31, .45);
+    --bad: #ff4d5e; --radius: 14px;
   }
   * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-         background:var(--bg); color:var(--ink); }
-  header { padding:20px 28px 8px; }
-  header h1 { margin:0; font-size:20px; }
-  header p { margin:4px 0 0; color:var(--muted); }
-  main { display:grid; gap:16px; padding:16px 28px 32px;
-         grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
-  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
-  section.wide { grid-column: 1 / -1; }
-  h2 { margin:0 0 10px; font-size:15px; display:flex; justify-content:space-between; align-items:center; }
-  table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--muted); font-weight:600; font-size:12px; }
-  td.num { font-variant-numeric: tabular-nums; }
-  a { color:var(--accent); }
-  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:var(--muted); }
-  .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.bad { background:var(--bad); }
-  button { font:inherit; padding:5px 12px; border-radius:6px; border:1px solid var(--line);
-           background:var(--card); color:var(--ink); cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-  button:disabled { opacity:.5; cursor:default; }
-  form { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
-  label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
-  label.inline { flex-direction:row; align-items:center; gap:6px; }
-  input, select { font:inherit; padding:5px 8px; border-radius:6px; border:1px solid var(--line);
-                  background:var(--bg); color:var(--ink); }
-  .note { color:var(--muted); font-size:12px; margin:8px 0 0; }
-  .badge { font-size:12px; padding:2px 8px; border-radius:10px; border:1px solid var(--line); }
-  .result { margin-top:10px; white-space:pre-wrap; font:12px/1.4 ui-monospace, Consolas, monospace;
-            background:var(--bg); border-radius:6px; padding:8px; display:none; }
-  pre.logs { max-height:320px; overflow:auto; font:12px/1.35 ui-monospace, Consolas, monospace;
-             background:var(--bg); padding:8px; border-radius:6px; white-space:pre-wrap; }
-  ul.links { margin:0; padding-left:18px; columns:2; }
-  #batches td:first-child { white-space:nowrap; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--ink);
+    font: 14px/1.45 "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background:
+      radial-gradient(900px 600px at -10% -10%, rgba(27, 109, 255, .22), transparent 60%),
+      radial-gradient(900px 600px at 110% 0%, rgba(255, 90, 31, .18), transparent 60%),
+      radial-gradient(700px 500px at 50% 120%, rgba(46, 168, 255, .08), transparent 60%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font: 12px ui-monospace, Consolas, monospace; color: #b9c6e4; }
+
+  header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between;
+           padding: 26px 32px 6px; }
+  .brand { display: flex; gap: 14px; align-items: center; }
+  .logo { width: 44px; height: 44px; border-radius: 12px; position: relative; overflow: hidden;
+          background: linear-gradient(135deg, var(--blue-deep) 0 50%, var(--orange-deep) 50% 100%);
+          box-shadow: -6px 0 22px var(--blue-glow), 6px 0 22px var(--orange-glow); }
+  .logo::after { content: ""; position: absolute; inset: 9px; border-radius: 6px; background: var(--bg);
+                 box-shadow: inset 0 0 0 2px rgba(255,255,255,.85); }
+  h1 { margin: 0; font-size: 21px; letter-spacing: .2px; }
+  h1 .split-blue { color: var(--blue); text-shadow: 0 0 18px var(--blue-glow); }
+  h1 .split-orange { color: var(--orange); text-shadow: 0 0 18px var(--orange-glow); }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .header-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+          font-size: 12px; font-weight: 600; letter-spacing: .3px; border: 1px solid var(--line-2);
+          color: var(--muted); background: rgba(255,255,255,.02); white-space: nowrap; }
+  .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .pill.blue { color: var(--blue); border-color: rgba(46,168,255,.45); background: rgba(46,168,255,.08);
+               box-shadow: 0 0 14px rgba(46,168,255,.18); }
+  .pill.orange { color: var(--orange); border-color: rgba(255,138,31,.5); background: rgba(255,138,31,.08);
+                 box-shadow: 0 0 14px rgba(255,138,31,.18); }
+  .pill.bad { color: var(--bad); border-color: rgba(255,77,94,.5); background: rgba(255,77,94,.08); }
+  .pill.plain::before { display: none; }
+
+  main { display: grid; gap: 18px; padding: 18px 32px 40px; grid-template-columns: repeat(12, 1fr); }
+  .card { background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--line);
+          border-radius: var(--radius); padding: 18px 20px; position: relative; min-width: 0; }
+  .card.glow-blue { border-color: rgba(46,168,255,.35); box-shadow: 0 0 0 1px rgba(46,168,255,.08), 0 10px 40px -18px var(--blue-glow); }
+  .card.glow-orange { border-color: rgba(255,138,31,.38); box-shadow: 0 0 0 1px rgba(255,138,31,.08), 0 10px 40px -18px var(--orange-glow); }
+  .card.glow-blue::before, .card.glow-orange::before { content: ""; position: absolute; left: 18px; right: 18px; top: -1px;
+          height: 2px; border-radius: 2px; }
+  .card.glow-blue::before { background: linear-gradient(90deg, transparent, var(--blue), transparent); box-shadow: 0 0 12px var(--blue); }
+  .card.glow-orange::before { background: linear-gradient(90deg, transparent, var(--orange), transparent); box-shadow: 0 0 12px var(--orange); }
+  .span-3 { grid-column: span 3; } .span-4 { grid-column: span 4; } .span-5 { grid-column: span 5; }
+  .span-6 { grid-column: span 6; } .span-7 { grid-column: span 7; } .span-8 { grid-column: span 8; }
+  .span-12 { grid-column: span 12; }
+  @media (max-width: 1200px) { .span-3 { grid-column: span 6; } .span-4, .span-5, .span-6, .span-7, .span-8 { grid-column: span 12; } }
+  @media (max-width: 700px) { main { padding: 14px; } .span-3 { grid-column: span 12; } }
+
+  h2 { margin: 0 0 14px; font-size: 12px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase;
+       color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  h2 .accent-blue { color: var(--blue); } h2 .accent-orange { color: var(--orange); }
+
+  .kpi .label { font-size: 12px; color: var(--muted); letter-spacing: .4px; }
+  .kpi .value { font-size: 34px; font-weight: 700; line-height: 1.1; margin: 6px 0 4px; font-variant-numeric: tabular-nums; }
+  .kpi .value.blue { color: var(--blue); text-shadow: 0 0 22px var(--blue-glow); }
+  .kpi .value.orange { color: var(--orange); text-shadow: 0 0 22px var(--orange-glow); }
+  .kpi .value small { font-size: 16px; color: var(--muted); font-weight: 600; text-shadow: none; }
+  .kpi .sub { font-size: 12px; color: var(--muted); }
+
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: 150px; overflow: visible; }
+  .chart .axis text { fill: var(--faint); font-size: 10px; }
+  .chart .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .chart .tip { position: absolute; pointer-events: none; transform: translate(-50%, -125%); background: #0a1120;
+                border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 9px; font-size: 12px;
+                white-space: nowrap; display: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); color: var(--muted); }
+  .chart .tip b { display: block; font-size: 13px; color: var(--ink); }
+  .chart-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+  .services { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  .svc { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: rgba(7, 11, 20, .45); }
+  .svc.ok { border-color: rgba(46,168,255,.3); }
+  .svc.down { border-color: rgba(255,77,94,.45); box-shadow: 0 0 22px -8px rgba(255,77,94,.6); }
+  .svc.busy { border-color: rgba(255,138,31,.45); }
+  .svc-top { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+  .svc-name { font-weight: 650; font-size: 15px; }
+  .svc-unit { font: 11px ui-monospace, Consolas, monospace; color: var(--faint); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .svc-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .svc-meta { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 10px 0 12px; font-size: 12px; }
+  .svc-meta span:nth-child(odd) { color: var(--faint); }
+  .svc-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  button, .btn { font: inherit; font-size: 13px; font-weight: 600; padding: 6px 13px; border-radius: 9px; cursor: pointer;
+                 border: 1px solid var(--line-2); background: rgba(255,255,255,.03); color: var(--ink); }
+  button:hover, .btn:hover { border-color: var(--blue); text-decoration: none; }
+  button.action { border-color: rgba(255,138,31,.55); color: var(--orange); background: rgba(255,138,31,.07); }
+  button.action:hover { background: rgba(255,138,31,.16); box-shadow: 0 0 16px rgba(255,138,31,.35); }
+  button.primary { border: 0; color: #1a0d00; background: linear-gradient(135deg, #ffb347, var(--orange) 50%, var(--orange-deep));
+                   box-shadow: 0 0 22px rgba(255,138,31,.45); }
+  button.primary:hover { box-shadow: 0 0 30px rgba(255,138,31,.7); }
+  button:disabled { opacity: .5; cursor: default; }
+
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+  label.inline { flex-direction: row; align-items: center; gap: 7px; }
+  input, select { font: inherit; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line-2);
+                  background: #0a1120; color: var(--ink); color-scheme: dark; }
+  input:focus, select:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(46,168,255,.2); }
+  .field-title { font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+  .scenarios { display: flex; gap: 6px; flex-wrap: wrap; }
+  .scenarios label { gap: 0; }
+  .scenarios input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .scenarios span { display: inline-block; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line-2);
+                    font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; }
+  .scenarios input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .scenarios input:checked + span { color: var(--blue); border-color: var(--blue); background: rgba(46,168,255,.1);
+                                    box-shadow: 0 0 14px rgba(46,168,255,.3); }
+  .scenarios input.risky:checked + span { color: var(--orange); border-color: var(--orange); background: rgba(255,138,31,.1);
+                                          box-shadow: 0 0 14px rgba(255,138,31,.3); }
+  .note { color: var(--muted); font-size: 12px; margin: 12px 0 0; }
+  .result { margin-top: 12px; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Consolas, monospace;
+            background: #0a1120; border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: none;
+            max-height: 220px; overflow: auto; }
+  .result.error { border-color: rgba(255,77,94,.5); color: #ffb3bb; }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--faint); font-weight: 700; font-size: 11px; letter-spacing: .8px; text-transform: uppercase; }
+  td.num, th.num { text-align: right; }
+  tr:last-child td { border-bottom: 0; }
+  td.date { white-space: nowrap; font-weight: 600; }
+  .reason { display: block; font-size: 11px; color: var(--faint); margin-top: 3px; }
+
+  .links { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .link { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px;
+          border: 1px solid var(--line); background: rgba(7, 11, 20, .45); color: var(--ink); }
+  .link:hover { text-decoration: none; border-color: var(--blue); box-shadow: 0 0 18px -4px var(--blue-glow); }
+  .link b { font-size: 14px; }
+  .link span { font-size: 11px; color: var(--faint); font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .link.disabled { opacity: .5; pointer-events: none; }
+
+  .ico { width: 30px; height: 30px; border-radius: 9px; display: inline-grid; place-items: center; flex: none;
+         border: 1px solid var(--line-2); background: rgba(7,11,20,.6); }
+  .ico svg { width: 18px; height: 18px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ico.blue { border-color: rgba(46,168,255,.5); box-shadow: 0 0 14px -2px var(--blue-glow); }
+  .ico.blue svg { stroke: var(--blue); }
+  .ico.orange { border-color: rgba(255,138,31,.55); box-shadow: 0 0 14px -2px var(--orange-glow); }
+  .ico.orange svg { stroke: var(--orange); }
+  .svc-head { display: flex; gap: 10px; align-items: center; min-width: 0; }
+  .link-head { display: flex; gap: 10px; align-items: center; }
+  .scenario-guide { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-top: 16px; }
+  .scenario-guide div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: rgba(7,11,20,.45); font-size: 12px; color: var(--muted); }
+  .scenario-guide b { display: block; font-size: 13px; margin-bottom: 3px; }
+  .scenario-guide .blue b { color: var(--blue); } .scenario-guide .orange b { color: var(--orange); }
+  .rule-now { display: flex; gap: 14px; align-items: baseline; margin-bottom: 14px; }
+  .rule-now .big { font-size: 38px; font-weight: 700; color: var(--orange); text-shadow: 0 0 22px var(--orange-glow); line-height: 1; }
+  pre.logs { max-height: 340px; overflow: auto; font: 12px/1.4 ui-monospace, Consolas, monospace; margin: 14px 0 0;
+             background: #0a1120; border: 1px solid var(--line); padding: 10px; border-radius: 10px; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Card Authorization Pipeline</h1>
-  <p>Local control panel · target database <span id="target" class="badge">…</span></p>
+  <div class="brand">
+    <div class="logo" aria-hidden="true"></div>
+    <div>
+      <h1><span class="split-blue">Card Authorization</span> <span class="split-orange">Pipeline</span></h1>
+      <p>Local control panel · generator → API → Airflow → Bronze → Silver → Gold → Tableau</p>
+    </div>
+  </div>
+  <div class="header-pills">
+    <span class="pill blue" id="target-pill">…</span>
+    <span class="pill orange plain">production locked</span>
+  </div>
 </header>
+
 <main>
-  <section>
-    <h2>Portfolio links</h2>
-    <ul class="links" id="links"></ul>
+  <section class="card glow-blue kpi span-3">
+    <div class="label">Services up</div>
+    <div class="value blue" id="kpi-services">–</div>
+    <div class="sub" id="kpi-services-sub">&nbsp;</div>
+  </section>
+  <section class="card kpi span-3">
+    <div class="label">Latest reference date</div>
+    <div class="value" id="kpi-date">–</div>
+    <div class="sub" id="kpi-date-sub">&nbsp;</div>
+  </section>
+  <section class="card glow-orange kpi span-3">
+    <div class="label">Decline rate, latest day</div>
+    <div class="value orange" id="kpi-decline">–</div>
+    <div class="sub" id="kpi-decline-sub">&nbsp;</div>
+  </section>
+  <section class="card kpi span-3">
+    <div class="label">Authorizations, latest day</div>
+    <div class="value blue" id="kpi-volume">–</div>
+    <div class="sub" id="kpi-volume-sub">&nbsp;</div>
   </section>
 
-  <section>
-    <h2>Send a daily batch</h2>
-    <form id="batch-form">
-      <label>Reference date <input type="date" name="reference_date" required min="2026-01-01" max="2027-12-31"></label>
-      <label>Scenario <select name="scenario" id="scenarios"></select></label>
-      <label class="inline"><input type="checkbox" name="replace"> replace the landed file</label>
-      <button class="primary" type="submit">Generate and send</button>
-    </form>
-    <p class="note">Generator → ingestion API → landing → Airflow, on the development connection only.
-      Loading a day writes it to <code>autorizacoes_dev</code> through the DAG.
-      A different file for a day already landed is refused unless you replace it; the old file moves to <code>landing-replaced/</code>.</p>
-    <div class="result" id="batch-result"></div>
+  <!-- One measure per chart: never a second y-axis. -->
+  <section class="card span-6">
+    <h2><span class="accent-blue">Authorizations per day</span><span class="pill plain" id="volume-range"></span></h2>
+    <div class="chart" id="chart-volume" data-label="Authorizations per day"></div>
+    <div class="chart-note">Latest load of each recent reference date, from <code>audit.batch_loads</code>.</div>
+  </section>
+  <section class="card span-6">
+    <h2><span class="accent-orange">Decline rate per day</span><span class="pill plain">dashed: rule threshold</span></h2>
+    <div class="chart" id="chart-decline" data-label="Decline rate per day"></div>
+    <div class="chart-note">Above the dashed line, the day is published with an alert email.</div>
   </section>
 
-  <section class="wide">
-    <h2>Services <span><button id="refresh">Refresh</button> <button id="restart-all">Restart all</button></span></h2>
-    <table>
-      <thead><tr><th>Service</th><th>State</th><th>Port</th><th>Since</th><th>Restarts</th><th></th></tr></thead>
-      <tbody id="services"></tbody>
-    </table>
+  <section class="card span-12">
+    <h2>Services
+      <span style="display:flex;gap:8px">
+        <button id="refresh">Refresh</button>
+        <button class="action" id="restart-all">Restart all</button>
+      </span>
+    </h2>
+    <div class="services" id="services"></div>
     <pre class="logs" id="logs" hidden></pre>
   </section>
 
-  <section>
+  <section class="card glow-orange span-7">
+    <h2><span class="accent-orange">Send a daily batch</span><span class="pill blue plain">dev only</span></h2>
+    <form id="batch-form">
+      <label>Reference date <input type="date" name="reference_date" required min="2026-01-01" max="2027-12-31"></label>
+      <div>
+        <div class="field-title">Scenario</div>
+        <div class="scenarios" id="scenarios"></div>
+      </div>
+      <label class="inline"><input type="checkbox" name="replace"> replace the landed file</label>
+      <button class="primary" type="submit">Generate and send</button>
+    </form>
+    <p class="note">Generator → ingestion API → landing → Airflow, through <code>authorization_pipeline_dev</code>. The DAG writes the day to
+      <code>autorizacoes_dev</code>. A different file for a day already landed is refused unless you replace it; the old file moves to <code>landing-replaced/</code>.</p>
+    <div class="scenario-guide">
+      <div class="blue"><b>normal</b>Baseline day, about 85% approved. Published.</div>
+      <div class="orange"><b>low_volume</b>About 28% of the expected volume. Waits for your review in Airflow.</div>
+      <div class="orange"><b>zero_amount</b>Approved groups with a zero amount. Rejected and quarantined, with an email.</div>
+      <div class="orange"><b>high_declines</b>About 65% declined. Published; alerts only where the threshold is 60%.</div>
+    </div>
+    <div class="result" id="batch-result"></div>
+  </section>
+
+  <section class="card span-5">
     <h2>Decline-rate rule</h2>
-    <p id="rule-now" class="note" style="margin-top:0"></p>
+    <div class="rule-now"><span class="big" id="rule-big">–</span><span class="note" style="margin:0" id="rule-now"></span></div>
     <table>
-      <thead><tr><th>Version</th><th>From</th><th>To</th><th>Threshold</th></tr></thead>
+      <thead><tr><th>Version</th><th>From</th><th>To</th><th class="num">Threshold</th></tr></thead>
       <tbody id="rules"></tbody>
     </table>
-    <form id="rule-form" style="margin-top:12px">
+    <form id="rule-form" style="margin-top:14px">
       <label>New threshold <input name="threshold" placeholder="0.55" required size="6"></label>
       <label>Effective from <input type="date" name="effective_from" required></label>
-      <button type="submit">Add version</button>
+      <button class="action" type="submit">Add version</button>
     </form>
-    <p class="note">Adds a version to <code>dbt/seeds/alert_rules.csv</code> and closes the open one; past versions never change.
-      It takes effect after <code>dbt seed</code> or the next build. Commit it through a pull request.</p>
+    <p class="note">Adds a version to <code>dbt/seeds/alert_rules.csv</code> and closes the open one. Applies after <code>dbt seed</code> or the next build; commit it through a pull request.</p>
     <div class="result" id="rule-result"></div>
   </section>
 
-  <section>
+  <section class="card span-8">
     <h2>Latest batches <button id="refresh-batches">Refresh</button></h2>
     <table>
-      <thead><tr><th>Date</th><th>Load</th><th>Quality</th><th>Decline rate</th><th>Rule / alert</th></tr></thead>
+      <thead><tr><th>Date</th><th>Load</th><th>Quality</th><th class="num">Authorizations</th><th class="num">Decline rate</th><th>Rule</th></tr></thead>
       <tbody id="batches"></tbody>
     </table>
-    <p class="note">Read-only query on <code>autorizacoes_dev</code> audit tables.</p>
+    <p class="note">Read-only query on the <code>autorizacoes_dev</code> audit tables.</p>
+  </section>
+
+  <section class="card span-4">
+    <h2>Portfolio</h2>
+    <div class="links" id="links"></div>
   </section>
 </main>
+
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtInt = (n) => n == null ? "–" : Number(n).toLocaleString("en-US");
+const fmtPct = (r, d = 1) => r == null ? "–" : (Number(r) * 100).toFixed(d) + "%";
+const RISKY = new Set(["low_volume", "zero_amount", "high_declines"]);
+let currentRules = [];
+const ICONS = {
+  airflow: ["blue", '<path d="M12 12c0-4 2-7 5-7 0 3-2 6-5 7zM12 12c4 0 7 2 7 5-3 0-6-2-7-5zM12 12c0 4-2 7-5 7 0-3 2-6 5-7zM12 12c-4 0-7-2-7-5 3 0 6 2 7 5z"/>'],
+  "ingestion-api": ["blue", '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'],
+  "dbt-docs": ["blue", '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l3 8M16 7.5l-3 8"/>'],
+  mailpit: ["orange", '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'],
+  "control-panel": ["orange", '<rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="8" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/>'],
+  github: ["blue", '<path d="M9 19c-4 1-4-2-6-2m12 4v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.7 11.7 0 0 0-6.2 0C6.6 2.8 5.6 3.1 5.6 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>'],
+  tableau: ["orange", '<path d="M12 3v6M9 6h6M12 15v6M9 18h6M5 9v6M2 12h6M19 9v6M16 12h6"/>'],
+};
+const LINK_ICONS = { "GitHub repository": "github", "Airflow": "airflow", "dbt docs and lineage": "dbt-docs",
+  "Mailpit test inbox": "mailpit", "Ingestion API docs": "ingestion-api", "Tableau": "tableau" };
+const icon = (key) => { const [tone, svg] = ICONS[key] || ["blue", '<circle cx="12" cy="12" r="6"/>'];
+  return `<span class="ico ${tone}" aria-hidden="true"><svg viewBox="0 0 24 24">${svg}</svg></span>`; };
+
 
 async function api(path, options = {}) {
   const init = { ...options, headers: { "X-Control-Panel": "1", ...(options.headers || {}) } };
@@ -128,78 +323,112 @@ async function api(path, options = {}) {
 function show(id, value, isError = false) {
   const el = $(id);
   el.style.display = "block";
-  el.style.color = isError ? "var(--bad)" : "";
+  el.classList.toggle("error", isError);
   el.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
 
+/* overview, links, scenarios */
 async function loadOverview() {
   const o = await api("/api/overview");
-  $("target").textContent = o.database + " · " + o.connection_id;
+  $("target-pill").textContent = o.database;
+  $("target-pill").title = "Airflow connection: " + o.connection_id;
   $("links").innerHTML = o.links.map((l) => l.url
-    ? `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`
-    : `<li>${esc(l.label)} <span class="note">(not set)</span></li>`).join("");
-  $("scenarios").innerHTML = o.scenarios.map((s) => `<option>${esc(s)}</option>`).join("");
+    ? `<a class="link" href="${esc(l.url)}" target="_blank" rel="noopener"><div class="link-head">${icon(LINK_ICONS[l.label])}<b>${esc(l.label)}</b></div><span>${esc(l.url.replace(/^https?:\/\//, ""))}</span></a>`
+    : `<div class="link disabled"><div class="link-head">${icon(LINK_ICONS[l.label])}<b>${esc(l.label)}</b></div><span>not set</span></div>`).join("");
+  $("scenarios").innerHTML = o.scenarios.map((s, i) => `<label class="inline">
+      <input type="radio" name="scenario" value="${esc(s)}" ${i === 0 ? "checked" : ""} class="${RISKY.has(s) ? "risky" : ""}">
+      <span>${esc(s)}</span></label>`).join("");
 }
 
-function stateDot(s) {
-  if (s.active_state === "active" && s.listening) return "ok";
-  if (["activating", "reloading", "deactivating"].includes(s.active_state) || s.active_state === "active") return "warn";
-  return "bad";
+/* services */
+function serviceState(s) {
+  if (s.active_state === "active" && s.listening) return ["ok", "blue", "running"];
+  if (["activating", "reloading", "deactivating"].includes(s.active_state)) return ["busy", "orange", s.active_state];
+  if (s.active_state === "active") return ["busy", "orange", "starting"];
+  return ["down", "bad", s.active_state || "down"];
+}
+
+function since(text) {
+  if (!text) return "–";
+  const m = text.match(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/);
+  return m ? `${m[1]} ${m[2]}` : text;
 }
 
 async function loadServices() {
   const rows = await api("/api/services");
-  $("services").innerHTML = rows.map((s) => `<tr>
-    <td>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label)}</a>` : esc(s.label)}<br><span class="note">${esc(s.unit)}</span></td>
-    <td><span class="dot ${stateDot(s)}"></span>${esc(s.active_state)} ${esc(s.sub_state)}${s.listening ? "" : " · port closed"}</td>
-    <td class="num">${s.port}</td>
-    <td>${esc(s.since || "")}</td>
-    <td class="num">${s.restarts}</td>
-    <td><button data-restart="${esc(s.key)}">Restart</button> <button data-logs="${esc(s.key)}">Logs</button></td>
-  </tr>`).join("");
+  const up = rows.filter((s) => serviceState(s)[0] === "ok").length;
+  $("kpi-services").innerHTML = `${up}<small> / ${rows.length}</small>`;
+  $("kpi-services").className = "value " + (up === rows.length ? "blue" : "orange");
+  const down = rows.filter((s) => serviceState(s)[0] !== "ok").map((s) => s.label);
+  $("kpi-services-sub").textContent = down.length ? "Needs attention: " + down.join(", ") : "All systemd units active and listening";
+  $("services").innerHTML = rows.map((s) => {
+    const [cls, pill, text] = serviceState(s);
+    return `<div class="svc ${cls}">
+      <div class="svc-top">
+        <div class="svc-head">${icon(s.key)}<div style="min-width:0"><div class="svc-name">${esc(s.label)}</div><div class="svc-unit">${esc(s.unit)}</div></div></div>
+      </div>
+      <div style="margin-top:10px"><span class="pill ${pill}">${esc(text)}</span></div>
+      <div class="svc-meta">
+        <span>Port</span><span>${s.port}${s.listening ? "" : " · closed"}</span>
+        <span>Since</span><span>${esc(since(s.since))}</span>
+        <span>Restarts</span><span>${s.restarts}</span>
+      </div>
+      <div class="svc-actions">
+        ${s.url ? `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open</a>` : ""}
+        <button class="action" data-restart="${esc(s.key)}">Restart</button>
+        <button data-logs="${esc(s.key)}">Logs</button>
+      </div>
+    </div>`;
+  }).join("");
 }
+
+function showLogs(text) { $("logs").hidden = false; $("logs").textContent = String(text && text.message || text); }
 
 $("services").addEventListener("click", async (event) => {
   const restart = event.target.dataset.restart, logs = event.target.dataset.logs;
   if (restart) {
     event.target.disabled = true;
+    event.target.textContent = "Restarting…";
     try { await api(`/api/services/${restart}/restart`, { method: "POST" }); }
-    catch (e) { alertInline(e); }
-    setTimeout(() => loadServices().catch(alertInline), 2500);
+    catch (e) { showLogs(e); }
+    setTimeout(() => loadServices().catch(showLogs), 3000);
   }
-  if (logs) {
-    const text = await api(`/api/services/${logs}/logs`).catch((e) => String(e));
-    $("logs").hidden = false; $("logs").textContent = text;
-  }
+  if (logs) showLogs(await api(`/api/services/${logs}/logs`).catch((e) => e.message || e));
 });
-
-function alertInline(error) { $("logs").hidden = false; $("logs").textContent = String(error); }
-
-$("refresh").onclick = () => loadServices().catch(alertInline);
+$("refresh").onclick = () => loadServices().catch(showLogs);
 $("restart-all").onclick = async () => {
   if (!confirm("Restart every pipeline service, including this panel?")) return;
-  await api("/api/services/restart-all", { method: "POST" }).catch(alertInline);
-  setTimeout(() => location.reload(), 5000);
+  await api("/api/services/restart-all", { method: "POST" }).catch(showLogs);
+  setTimeout(() => location.reload(), 6000);
 };
 
+/* batch trigger */
 $("batch-form").onsubmit = async (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
-  const body = { reference_date: form.get("reference_date"), scenario: form.get("scenario"), replace: form.get("replace") === "on" };
+  const body = { reference_date: form.get("reference_date"), scenario: form.get("scenario") || "normal", replace: form.get("replace") === "on" };
   if (body.replace && !confirm(`Move the landed file for ${body.reference_date} aside and reload the day in autorizacoes_dev?`)) return;
-  show("batch-result", "Sending…");
-  try { show("batch-result", await api("/api/batches", { method: "POST", body })); loadBatches(); }
-  catch (e) { show("batch-result", String(e.message || e), true); }
+  show("batch-result", "Generating and sending…");
+  try {
+    const r = await api("/api/batches", { method: "POST", body });
+    show("batch-result", r, r.outcome !== "sent");
+    setTimeout(loadBatches, 1500);
+  } catch (e) { show("batch-result", String(e.message || e), true); }
 };
+
+/* rules */
+function ruleOn(day) {
+  return currentRules.find((r) => r.effective_from <= day && (!r.effective_to || day <= r.effective_to));
+}
 
 async function loadRules() {
   const r = await api("/api/rules");
+  currentRules = r.rules;
   const now = r.rule_in_effect;
-  $("rule-now").textContent = now
-    ? `On ${r.date} the rule in effect is ${now.rule_version}: alert above ${Math.round(now.threshold * 100)}%.`
-    : `No rule in effect on ${r.date}.`;
+  $("rule-big").textContent = now ? Math.round(now.threshold * 100) + "%" : "–";
+  $("rule-now").textContent = now ? `${now.rule_version} in effect on ${r.date}, the latest landed day` : `No rule in effect on ${r.date}`;
   $("rules").innerHTML = r.rules.map((x) => `<tr><td>${esc(x.rule_version)}</td><td>${esc(x.effective_from)}</td>
-    <td>${esc(x.effective_to || "open")}</td><td class="num">${Math.round(x.threshold * 1000) / 10}%</td></tr>`).join("");
+    <td>${x.effective_to ? esc(x.effective_to) : '<span class="pill blue">open</span>'}</td><td class="num">${Math.round(x.threshold * 1000) / 10}%</td></tr>`).join("");
 }
 
 $("rule-form").onsubmit = async (event) => {
@@ -207,30 +436,128 @@ $("rule-form").onsubmit = async (event) => {
   const form = new FormData(event.target);
   const body = { threshold: form.get("threshold"), effective_from: form.get("effective_from") };
   if (!confirm(`Add a decline-rate version of ${body.threshold} from ${body.effective_from} to the dbt seed?`)) return;
-  try { await api("/api/rules", { method: "POST", body }); show("rule-result", "Saved. Run dbt seed or the next build to apply it, and commit it through a pull request."); loadRules(); }
-  catch (e) { show("rule-result", String(e.message || e), true); }
+  try {
+    await api("/api/rules", { method: "POST", body });
+    show("rule-result", "Saved. Run dbt seed or the next build to apply it, and commit it through a pull request.");
+    await loadRules(); loadBatches();
+  } catch (e) { show("rule-result", String(e.message || e), true); }
 };
 
+/* charts: inline SVG, one measure each, crosshair tooltip */
+function lineChart(el, points, { color, glowId, format, axisFormat, threshold }) {
+  const W = 600, H = 150, L = 44, R = 8, T = 10, B = 20;
+  if (points.length < 2) { el.innerHTML = `<p class="note">Not enough loads to draw a trend yet.</p>`; return; }
+  const values = points.map((p) => p.v).concat(threshold ? points.map((p) => p.t).filter((t) => t != null) : []);
+  const lo = 0, hi = Math.max(...values) * 1.12 || 1;
+  const x = (i) => L + (i * (W - L - R)) / (points.length - 1);
+  const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const path = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+  const area = `${path}L${x(points.length - 1).toFixed(1)},${H - B}L${L},${H - B}Z`;
+  const ticks = [lo, hi / 2, hi];
+  const thresholdPath = threshold
+    ? points.map((p, i) => p.t == null ? "" : `${i && points[i - 1].t != null ? "L" : "M"}${x(i).toFixed(1)},${y(p.t).toFixed(1)}`).join("")
+    : "";
+  const every = Math.max(1, Math.ceil(points.length / 6));
+  el.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(el.dataset.label || "")}">
+      <defs>
+        <linearGradient id="${glowId}-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/>
+        </linearGradient>
+        <filter id="${glowId}" x="-10%" y="-50%" width="120%" height="200%"><feGaussianBlur stdDeviation="3" result="b"/>
+          <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      </defs>
+      <g class="axis">${ticks.map((t) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/>
+        <text x="${L - 6}" y="${y(t) + 3}" text-anchor="end">${esc(axisFormat(t))}</text>`).join("")}
+        ${points.map((p, i) => i % every === 0 || i === points.length - 1
+          ? `<text x="${x(i)}" y="${H - 5}" text-anchor="middle">${esc(p.label.slice(5))}</text>` : "").join("")}
+      </g>
+      <path d="${area}" fill="url(#${glowId}-fill)"/>
+      ${thresholdPath ? `<path d="${thresholdPath}" fill="none" stroke="#e8eefc" stroke-opacity=".6" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>` : ""}
+      <path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" filter="url(#${glowId})" vector-effect="non-scaling-stroke"/>
+      <line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="#e8eefc" stroke-opacity=".35" vector-effect="non-scaling-stroke" visibility="hidden"/>
+      <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" class="hit"/>
+    </svg>
+    ${points.map((p, i) => p.alert ? `<span class="alert-dot" style="position:absolute;left:${(x(i) / W) * 100}%;top:${(y(p.v) / H) * 150}px;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:${color};box-shadow:0 0 10px ${color};border:2px solid #0f1626"></span>` : "").join("")}
+    <span class="hover-dot" style="position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:${color};border:2px solid #0f1626;display:none;pointer-events:none"></span>
+    <div class="tip"></div>`;
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip");
+  const cross = svg.querySelector(".cross"), dot = el.querySelector(".hover-dot");
+  svg.querySelector(".hit").addEventListener("mousemove", (ev) => {
+    const box = svg.getBoundingClientRect();
+    const px = ((ev.clientX - box.left) / box.width) * W;
+    const i = Math.max(0, Math.min(points.length - 1, Math.round(((px - L) / (W - L - R)) * (points.length - 1))));
+    const p = points[i], left = (x(i) / W) * box.width, top = (y(p.v) / H) * box.height;
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    dot.style.display = "block"; dot.style.left = left + "px"; dot.style.top = top + "px";
+    tip.style.display = "block"; tip.style.left = left + "px"; tip.style.top = top + "px";
+    tip.innerHTML = `<b>${esc(format(p.v))}</b>${esc(p.label)}${p.t != null ? ` · threshold ${esc(format(p.t))}` : ""}${p.alert ? " · alert" : ""}`;
+  });
+  svg.querySelector(".hit").addEventListener("mouseleave", () => {
+    tip.style.display = "none"; dot.style.display = "none"; cross.setAttribute("visibility", "hidden");
+  });
+}
+
+/* latest batches, KPIs, charts */
+function qualityPill(b) {
+  const outcome = b.quality_outcome;
+  if (!outcome) return `<span class="pill">${esc(b.load_status)}</span>`;
+  const cls = outcome === "accepted" ? "blue" : outcome === "pending_review" ? "orange" : "bad";
+  let html = `<span class="pill ${cls}">${esc(outcome.replace("_", " "))}</span>`;
+  if (b.review_decision) html += ` <span class="pill plain">review ${esc(b.review_decision)}</span>`;
+  if (b.rejection_reasons && b.rejection_reasons.length) html += `<span class="reason">${esc(b.rejection_reasons.join(", "))}</span>`;
+  return html;
+}
+
 async function loadBatches() {
-  try {
-    const rows = await api("/api/batches/recent");
-    $("batches").innerHTML = rows.length ? rows.map((b) => `<tr>
-      <td>${esc(b.reference_date)}</td>
-      <td>${esc(b.load_status)}</td>
-      <td>${esc(b.quality_outcome || "")}${b.review_decision ? " · review " + esc(b.review_decision) : ""}${b.rejection_reasons && b.rejection_reasons.length ? "<br><span class='note'>" + esc(b.rejection_reasons.join(", ")) + "</span>" : ""}</td>
-      <td class="num">${b.decline_rate != null ? (b.decline_rate * 100).toFixed(1) + "%" : ""}</td>
-      <td>${esc(b.decline_rule_version || "")}${b.is_decline_alert ? " · <strong>alert</strong>" : ""}</td>
-    </tr>`).join("") : `<tr><td colspan="5" class="note">No loads yet.</td></tr>`;
-  } catch (e) {
-    $("batches").innerHTML = `<tr><td colspan="5" class="note">${esc(e.message || e)}</td></tr>`;
-  }
+  let rows;
+  try { rows = await api("/api/batches/recent"); }
+  catch (e) { $("batches").innerHTML = `<tr><td colspan="6" class="note">${esc(e.message || e)}</td></tr>`; return; }
+  if (!rows.length) { $("batches").innerHTML = `<tr><td colspan="6" class="note">No loads yet.</td></tr>`; return; }
+
+  $("batches").innerHTML = rows.slice(0, 10).map((b) => `<tr>
+    <td class="date">${esc(b.reference_date)}</td>
+    <td><span class="pill ${b.load_status === "loaded" ? "blue" : b.load_status === "failed" ? "bad" : "orange"}">${esc(b.load_status)}</span></td>
+    <td>${qualityPill(b)}</td>
+    <td class="num">${fmtInt(b.loaded_authorization_count)}</td>
+    <td class="num">${fmtPct(b.decline_rate)}</td>
+    <td>${esc(b.decline_rule_version || "")}${b.is_decline_alert ? ' <span class="pill orange">alert</span>' : ""}</td>
+  </tr>`).join("");
+
+  const byDate = new Map();
+  for (const b of rows) if (!byDate.has(b.reference_date)) byDate.set(b.reference_date, b);
+  const days = [...byDate.values()].sort((a, b) => a.reference_date.localeCompare(b.reference_date));
+  const latest = days[days.length - 1];
+  const prev = days.length > 1 ? days[days.length - 2] : null;
+
+  $("kpi-date").textContent = latest.reference_date;
+  $("kpi-date-sub").innerHTML = qualityPill(latest);
+  $("kpi-volume").textContent = latest.loaded_authorization_count != null ? Math.round(latest.loaded_authorization_count / 1000) + "k" : "–";
+  $("kpi-volume-sub").textContent = prev && prev.loaded_authorization_count && latest.loaded_authorization_count
+    ? `${latest.loaded_authorization_count >= prev.loaded_authorization_count ? "▲" : "▼"} ${fmtPct(Math.abs(latest.loaded_authorization_count / prev.loaded_authorization_count - 1))} vs ${prev.reference_date}`
+    : fmtInt(latest.loaded_authorization_count) + " authorizations";
+  const rule = ruleOn(latest.reference_date);
+  $("kpi-decline").textContent = fmtPct(latest.decline_rate);
+  $("kpi-decline-sub").textContent = rule
+    ? `Threshold ${Math.round(rule.threshold * 100)}% (${rule.rule_version}) · ${latest.decline_rate > rule.threshold ? "above: alert" : "below: no alert"}`
+    : "No rule in effect";
+
+  $("volume-range").textContent = days.length > 1 ? `${days[0].reference_date} → ${latest.reference_date}` : "";
+  lineChart($("chart-volume"),
+    days.filter((d) => d.loaded_authorization_count != null).map((d) => ({ v: d.loaded_authorization_count, label: d.reference_date })),
+    { color: "#2ea8ff", glowId: "glow-blue", axisFormat: (v) => Math.round(v / 1000) + "k", format: (v) => fmtInt(Math.round(v)) + " authorizations" });
+  lineChart($("chart-decline"),
+    days.filter((d) => d.decline_rate != null).map((d) => {
+      const r = ruleOn(d.reference_date);
+      return { v: Number(d.decline_rate), label: d.reference_date, t: r ? Number(r.threshold) : null, alert: !!r && d.decline_rate > r.threshold };
+    }),
+    { color: "#ff8a1f", glowId: "glow-orange", threshold: true, axisFormat: (v) => fmtPct(v, 0), format: (v) => fmtPct(v) });
 }
 $("refresh-batches").onclick = loadBatches;
 
-loadOverview().catch(alertInline);
-loadServices().catch(alertInline);
-loadRules().catch(alertInline);
-loadBatches();
+loadOverview().catch(showLogs);
+loadServices().catch(showLogs);
+loadRules().catch(showLogs).finally(loadBatches);
 setInterval(() => loadServices().catch(() => {}), 15000);
 </script>
 </body>
