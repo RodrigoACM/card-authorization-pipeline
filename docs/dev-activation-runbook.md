@@ -16,6 +16,17 @@ This runbook takes the pipeline from tested code to its first load in `autorizac
 
 The migration only uses `CREATE ... IF NOT EXISTS` and `COMMENT`. It does not alter or drop anything, and it does not touch `public` tables other than `schema_migrations`. Publication statuses for the quality stage, such as pending review, will come in a later migration.
 
+## 0. Command-line tools (no database writes)
+
+The verification queries in this runbook use `psql`. Install the PostgreSQL client in Ubuntu (WSL) once:
+
+```bash
+sudo apt update && sudo apt install -y postgresql-client
+psql --version
+```
+
+It reads the same `~/.pgpass` as dbt, so `psql -h 127.0.0.1 -U postgres -d autorizacoes_dev` needs no password prompt.
+
 ## 1. Airflow environment (no database writes)
 
 In Ubuntu (WSL):
