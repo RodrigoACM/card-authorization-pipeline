@@ -1,4 +1,5 @@
 # dbt runs in its own virtual environment, separate from Airflow's, because
 # their dependencies conflict. Point AUTH_DBT_BIN at this environment's dbt.
+# Use Python 3.13 or earlier: dbt 1.11 fails to import on Python 3.14.
 dbt-core==1.11.17
 dbt-postgres==1.11.0
