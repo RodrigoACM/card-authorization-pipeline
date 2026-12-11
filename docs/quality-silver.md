@@ -4,8 +4,8 @@ This stage turns each Bronze batch into standardized Silver rows, runs the criti
 
 ```text
 authorization_batch_bronze (triggered per batch)
-  load_bronze ──► build_silver (dbt build) ──► evaluate_quality ──┬──────────────────────────────► ready_for_publication
-       │                 │                          │  accepted   │                                  (Gold, next stage)
+  load_bronze ──► build_silver (dbt build) ──► evaluate_quality ──┬──────────────────────────────► ready_for_publication ──► publish_gold
+       │                 │                          │  accepted   │                                  (see gold-data-model.md)
        │                 │                          │             │ pending_review                         ▲
        │                 │                          │             └─► review_low_volume ──► record_review ─┘ approved
        │                 │                          │                 (Airflow UI)          │
@@ -32,7 +32,7 @@ The [business rules](business-rules.md) separate two kinds of problems:
 | Transient error, such as a lost database connection | Any task | Retried three times with exponential backoff (1, 2, 4 minutes). "Permanent failure" email only after the last attempt. |
 | Low volume in an otherwise valid batch: at most 30% of the expected volume | `silver.volume_check` | Held as `pending_review` and not published until a reviewer approves it in the Airflow UI. "Pending review" email. See [low-volume review](#low-volume-review). |
 | Missing hours in an otherwise valid batch | `silver.batch_quality` and a dbt test with `warn` severity | Accepted and published. Reported as missing data, never as zero volume. |
-| Decline spike in valid data | `silver.daily_summary.decline_rate` | Never rejected. The threshold alert comes with the versioned rules in a later stage. |
+| Decline spike in valid data | `gold.fct_daily_authorizations`, against the versioned rule of the reference date | Never rejected. Published with an alert: "Possible authorization issue" in the report title and an "Operational anomaly published" email. See [Gold data model](gold-data-model.md). |
 | D−1 missing, not loaded, rejected, or incomplete | `authorization_arrival_check` | Recorded and emailed. |
 
 ## dbt project
@@ -131,7 +131,7 @@ An email that cannot be sent is logged and never hides the original failure or u
 
 ## Running dbt
 
-Airflow runs `dbt build` from the `build_silver` task with a PostgreSQL advisory lock, so concurrent batch runs never rebuild Silver at the same time. The connection comes from the same Airflow connection as Bronze. dbt needs its own virtual environment, because its dependencies conflict with Airflow's. dbt 1.11 supports Python up to 3.13, so create it with [uv](https://docs.astral.sh/uv/) on Python 3.13:
+Airflow runs `dbt build --exclude tag:gold` from the `build_silver` task with a PostgreSQL advisory lock; Gold is built later by `publish_gold`, only for accepted batches. The lock means concurrent batch runs never rebuild Silver at the same time. The connection comes from the same Airflow connection as Bronze. dbt needs its own virtual environment, because its dependencies conflict with Airflow's. dbt 1.11 supports Python up to 3.13, so create it with [uv](https://docs.astral.sh/uv/) on Python 3.13:
 
 ```bash
 uv venv --python 3.13 ~/.venvs/dbt

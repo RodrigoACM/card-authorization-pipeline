@@ -57,6 +57,26 @@ class GeneratorTest(unittest.TestCase):
         christmas_eve = self.hourly_volumes(generate_batch(date(2026, 12, 24)))
         self.assertLess(christmas_eve[14], christmas_eve[13] / 2)
 
+    def test_black_friday_weekend_and_cyber_monday_stand_out(self):
+        from generator import black_friday
+
+        self.assertEqual(black_friday(2026), date(2026, 11, 27))
+        self.assertEqual(black_friday(2027), date(2027, 11, 26))
+        volume = {
+            day: generate_batch(day)["authorization_count"]
+            for day in (date(2026, 11, d) for d in (20, 21, 22, 23, 27, 28, 29, 30))
+        }
+        friday, saturday, sunday, monday = (volume[date(2026, 11, d)] for d in (27, 28, 29, 30))
+        # Each event day is well above the same weekday a week earlier.
+        self.assertGreater(friday, volume[date(2026, 11, 20)] * 1.3)
+        self.assertGreater(saturday, volume[date(2026, 11, 21)] * 1.1)
+        self.assertGreater(sunday, volume[date(2026, 11, 22)] * 1.15)
+        self.assertGreater(monday, volume[date(2026, 11, 23)] * 1.2)
+        self.assertGreater(friday, saturday)
+        self.assertGreater(saturday, sunday)
+        midnight = self.hourly_volumes(generate_batch(date(2026, 11, 27)))[0]
+        self.assertGreater(midnight, self.hourly_volumes(generate_batch(date(2026, 11, 20)))[0] * 3)
+
     def test_reproducible_batch_has_unique_keys_and_reconciled_totals(self):
         batch = generate_batch(self.DAY, seed=5)
         self.assertEqual(batch, generate_batch(self.DAY, seed=5))
@@ -89,7 +109,8 @@ class GeneratorTest(unittest.TestCase):
         self.assertEqual(spike["authorization_count"], normal["authorization_count"])
         declined = sum(r["authorization_count"] for r in spike["records"] if r["status"] == "declined")
         timeout = sum(r["authorization_count"] for r in spike["records"] if r["status"] == "timeout")
-        self.assertGreater(declined / (spike["authorization_count"] - timeout), 0.70)
+        # About 65%: alerts under the 60% threshold, not under the 70% one.
+        self.assertAlmostEqual(declined / (spike["authorization_count"] - timeout), 0.65, delta=0.02)
         self.assertTrue(all(r["requested_amount_cents"] > 0 for r in spike["records"]))
 
     def test_variants_have_scaled_tickets_and_declines_carry_value(self):

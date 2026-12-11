@@ -252,3 +252,81 @@ ALTER TABLE audit.arrival_checks DROP CONSTRAINT arrival_checks_outcome_check,
     ADD CONSTRAINT arrival_checks_outcome_check CHECK (outcome IN ('complete', 'missing', 'not_loaded', 'rejected', 'incomplete'));
 DELETE FROM public.schema_migrations WHERE version = '004_low_volume_review';
 ```
+
+# Gold and decline-rate alert activation
+
+These steps publish the 2026 history to Gold and turn on the decline-rate alert. Step G1 writes nothing to PostgreSQL. Steps G2 to G4 write to `autorizacoes_dev` only, and run only after the owner authorizes them. See [Gold data model and decline-rate alert](gold-data-model.md).
+
+## G1. Code and DAG (no database writes)
+
+Update the local clone to the merged `develop`, restart `airflow standalone` with the same settings as step Q3, and check:
+
+```bash
+export AIRFLOW_HOME="$HOME/.local/share/autorizacoes-airflow"
+~/.venvs/airflow/bin/airflow dags list-import-errors
+```
+
+`authorization_batch_bronze` now shows seven tasks; the new one, `publish_gold`, follows `ready_for_publication`.
+
+## G2. Apply migration 005 (writes to `autorizacoes_dev`, needs authorization)
+
+```bash
+~/.venvs/airflow/bin/python migrate.py --database-url "postgresql://postgres@127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev
+```
+
+Expected output: `Applied: 005_gold_publication`. It creates the `gold` schema and the table `audit.batch_publications`. It changes no existing table.
+
+## G3. First Silver and Gold build (writes to `autorizacoes_dev`, needs authorization)
+
+One full build loads the two new seeds (`card_brands`, `alert_rules`), rebuilds Silver, and publishes the accepted history to Gold:
+
+```bash
+~/.venvs/dbt/bin/dbt build --project-dir /mnt/c/Projetos/Pipeline/dbt --profiles-dir /mnt/c/Projetos/Pipeline/dbt
+```
+
+| Check | Expected |
+|---|---|
+| dbt summary | `ERROR=0`. |
+| `SELECT count(*), min(reference_date), max(reference_date) FROM gold.fct_daily_authorizations;` | 365 days, 2026-01-01 to 2026-12-31. The rejected 2027-01-11 test batch is not there. |
+| `SELECT decline_rule_version, count(*), bool_or(is_decline_alert) FROM gold.fct_daily_authorizations GROUP BY 1;` | `decline_rate_v1`, 365, `false`. |
+| `SELECT reference_date, report_title FROM gold.rpt_report_context;` | 2026-12-31, without "Possible authorization issue". |
+| `SELECT count(*) FROM gold.rpt_hourly_72h;` | 576: 72 hours × 2 brands × 4 variants. |
+| `SELECT calendar_date, total_count, previous_year_total_count, projected_total_count FROM gold.rpt_month_daily ORDER BY 1;` | 31 days of December 2026. No previous year (2025 is not loaded), so no projection yet. |
+
+## G4. Verify one publication through Airflow (writes to `autorizacoes_dev`, needs authorization)
+
+Trigger `authorization_batch_bronze` in the UI with `batch_id` `authorizations-2026-12-31`, a file already in the landing directory. It reloads the same day.
+
+| Check | Expected |
+|---|---|
+| Airflow run | `publish_gold` succeeds; the review tasks show as skipped. |
+| `SELECT batch_id, decline_rule_version, decline_rate_threshold, is_decline_alert, alert_status FROM audit.batch_publications;` | One row: `decline_rate_v1`, `0.7000`, `false`, `not_needed`. |
+| Mailpit inbox | No new email. |
+
+The alert email itself appears during the demo, when a February 2027 day with about 65% declines is published (`--scenario high_declines`). A January 2027 day with the same rate is published without an alert.
+
+## G5. Reload Black Friday 2026 (writes to `autorizacoes_dev`, needs authorization)
+
+The generator now gives Black Friday (2026-11-27), its Saturday and Sunday, and Cyber Monday (2026-11-30) their own volume. The four files already landed were generated before that, and the API refuses a different file for the same batch ID (HTTP 409). Move the old files aside, then send the new ones; each reload replaces the day in Bronze, Silver, and Gold.
+
+```bash
+cd /mnt/c/Projetos/Pipeline
+mkdir -p landing-replaced && mv landing/authorizations-2026-11-2{7,8,9}.json landing/authorizations-2026-11-30.json landing-replaced/
+out=$(mktemp -d)
+~/.venvs/airflow/bin/python generator.py --start 2026-11-27 --end 2026-11-30 --output "$out"
+for f in "$out"/*.json; do curl -s -H 'Content-Type: application/json' --data-binary "@$f" http://127.0.0.1:8000/batches; echo; done
+```
+
+Use the landing directory that `AUTH_LANDING_DIR` points to, if it is not `landing/`.
+
+| Check | Expected |
+|---|---|
+| `SELECT reference_date, calendar_event, total_count FROM gold.rpt_daily_summary WHERE reference_date BETWEEN '2026-11-20' AND '2026-11-30' ORDER BY 1;` | Black Friday about 40% above 2026-11-20, its Saturday above 2026-11-21, Cyber Monday above 2026-11-23. |
+
+### Rollback (development only)
+
+```sql
+DROP SCHEMA gold CASCADE;
+DROP TABLE audit.batch_publications;
+DELETE FROM public.schema_migrations WHERE version = '005_gold_publication';
+```

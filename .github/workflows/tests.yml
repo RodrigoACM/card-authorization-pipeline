@@ -29,7 +29,7 @@ jobs:
       - run: python -m unittest -v
 
   bronze-postgres:
-    name: Bronze and Silver on a disposable PostgreSQL 18
+    name: Bronze, Silver, and Gold on a disposable PostgreSQL 18
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -64,4 +64,4 @@ jobs:
           "${{ steps.dbt-python.outputs.python-path }}" -m venv "$RUNNER_TEMP/dbt"
           "$RUNNER_TEMP/dbt/bin/pip" install -r requirements-dbt.txt
           echo "AUTH_DBT_BIN=$RUNNER_TEMP/dbt/bin/dbt" >> "$GITHUB_ENV"
-      - run: python -m unittest -v test_bronze test_quality
+      - run: python -m unittest -v test_bronze test_quality test_gold

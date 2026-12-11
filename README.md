@@ -18,10 +18,10 @@ python generator.py --start 2026-01-02 --scenario low_volume --output generated-
 
 | Scenario | Expected data behavior |
 |---|---|
-| `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour. |
+| `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour, including Black Friday, its weekend, and Cyber Monday. |
 | `low_volume` | About 28% of the expected daily authorization count: valid data below the 30% threshold, held for manual review. |
 | `zero_amount` | Approved groups have a zero requested amount, giving the ingestion pipeline a data quality failure to catch. |
-| `high_declines` | A valid batch with an unusually high decline rate, giving the dashboard an operational anomaly to surface. |
+| `high_declines` | A valid batch with a decline rate near 65%: published, and flagged with an alert only where the threshold in effect is 60% (from 2027-02-01). |
 
 Repeat `--holiday YYYY-MM-DD` to apply the Sunday profile to specified holidays.
 
@@ -53,13 +53,17 @@ Set `AIRFLOW_API_URL`, `AIRFLOW_API_USERNAME`, and `AIRFLOW_API_PASSWORD` before
 
 After each Bronze load, the same DAG runs `dbt build` on the [`dbt/`](dbt) project: it standardizes Silver, translates response codes, adds calendar attributes and rates, runs the critical tests, and quarantines invalid batches. The quality decision for each load goes to `audit.batch_quality_results`, and only an accepted batch reaches the publication gate. A valid batch with at most 30% of the expected volume waits in the Airflow UI until a reviewer approves or rejects it, and the answer is audited in `audit.batch_reviews`. A daily DAG checks at 07:00 (São Paulo) that the previous day arrived complete. Failures and rejections send email to a local test SMTP inbox. See [data quality and Silver](docs/quality-silver.md).
 
+## Publish Gold for Tableau
+
+After a batch is accepted, the DAG's `publish_gold` task builds the Gold star schema and the reporting views that Tableau reads: an authorization fact, a daily fact, date, hour, brand, variant, and response dimensions, and views for the daily report: the last 10 days with a moving average, the month day by day against the previous year with a projection for the rest of the month, the day detail by brand and variant, the 72-hour curve, and the authorization summary (rank in the year, peak hour, month and year to date, year records). The decline-rate threshold is a versioned rule (70% until 2027-01-31, 60% from 2027-02-01) applied on each batch's reference date; a day above it is published with an alert email. See [Gold data model and decline-rate alert](docs/gold-data-model.md), with the entity-relationship diagram.
+
 ## Project roadmap
 
 The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions. The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
 
 
-The foundation includes the generator, local API, landing zone, the arrival trigger, the Bronze load with its audit, and the Silver layer with its quality checks. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
+The foundation includes the generator, local API, landing zone, the arrival trigger, the Bronze load with its audit, and the Silver layer with its quality checks, and the Gold layer with the versioned decline-rate alert. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
 
 ## Resumo em português
 
-Projeto de portfólio com autorizações de cartão fictícias, geradas sinteticamente, com ingestão incremental, testes de qualidade e rastreabilidade. Cada lote passa por Bronze (Python) e Silver (dbt); lotes inválidos vão para quarentena e não são publicados, enquanto picos de negativas em dados válidos seguem publicados. A execução, o banco e o Tableau ficam locais. Este repositório reúne código, testes e documentação.
+Projeto de portfólio com autorizações de cartão fictícias, geradas sinteticamente, com ingestão incremental, testes de qualidade e rastreabilidade. Cada lote passa por Bronze (Python), Silver e Gold (dbt); lotes inválidos vão para quarentena e não são publicados, enquanto picos de negativas em dados válidos seguem publicados com alerta. O limiar de negativas é versionado por data de vigência (70% até 31/01/2027 e 60% a partir de 01/02/2027). A execução, o banco e o Tableau ficam locais. Este repositório reúne código, testes e documentação.

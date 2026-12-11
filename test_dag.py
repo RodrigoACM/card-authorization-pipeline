@@ -32,7 +32,7 @@ class BatchDagTest(unittest.TestCase):
             set(self.dag.task_dict),
             {
                 "load_bronze", "build_silver", "evaluate_quality", "review_low_volume",
-                "record_review", "ready_for_publication",
+                "record_review", "ready_for_publication", "publish_gold",
             },
         )
         self.assertEqual(self.dag.task_dict["load_bronze"].downstream_task_ids, {"build_silver"})
@@ -53,6 +53,8 @@ class BatchDagTest(unittest.TestCase):
         publication = self.dag.task_dict["ready_for_publication"]
         self.assertEqual(publication.upstream_task_ids, {"evaluate_quality", "record_review"})
         self.assertEqual(publication.trigger_rule, "none_failed_min_one_success")
+        self.assertEqual(publication.downstream_task_ids, {"publish_gold"})
+        self.assertEqual(self.dag.task_dict["publish_gold"].trigger_rule, "all_success")
 
     def test_tasks_retry_and_email_after_the_last_attempt(self):
         from pipeline_common import notify_failure
