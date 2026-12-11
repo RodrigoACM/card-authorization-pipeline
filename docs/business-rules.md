@@ -16,10 +16,13 @@ Holidays use the Sunday volume profile in the simulation and the Sunday comparis
 | 2026 | 01-01, 04-03, 04-21, 05-01, 09-07, 10-12, 11-02, 11-15, 11-20, 12-25 |
 | 2027 (demo) | 01-01, plus 02-08 and 02-09 for Carnival |
 
-Two calendar events have their own profile and are not treated as holidays:
+These calendar events have their own profile and are not treated as holidays:
 
 - **December 24** holds the busiest hour of the year.
 - **The Saturday before Mother's Day** holds the busiest day of the year.
+- **Black Friday** (the day after the fourth Thursday of November: 2026-11-27, 2027-11-26) is the most important retail event, with a midnight rush. **Its Saturday** stays well above a normal Saturday, **its Sunday** somewhat above a normal Sunday, and **Cyber Monday** above a normal Monday.
+
+The month projection compares each event with the same event a year earlier.
 
 ## Brands, variants, and amounts
 
@@ -69,7 +72,10 @@ The rules are versioned in the dbt seed [`alert_rules.csv`](../dbt/seeds/alert_r
 ## Reporting definitions
 
 - **Total volume** is approved + declined + timeout authorizations. Authorized volume and authorized amount are separate metrics.
-- **Day ranking** orders the days of the same year, up to the reference date, by total volume.
-- **Month to date** compares the current month with the same month of the previous year, up to the same cut-off day. For example, February 1–13, 2027 against February 1–13, 2026.
-- The eight-day approved and declined chart, the month-to-date comparison, and the 72-hour hourly curve are three separate views of the same data.
+- **Day ranking** orders the days of the same year, up to the reference date, by total volume. The summary shows the day's rank as it stood on that date.
+- **Recent days**: approved and declined authorizations of the last 10 days, with a 7-day moving average, the same weekday one week earlier, and the last 3 days against the same 3 weekdays of the previous week.
+- **Month day by day** compares the current month with the same month of the previous year by calendar day, so weekday and holiday shifts stay visible. Month to date uses the same cut-off day: February 1–13, 2027 against February 1–13, 2026.
+- **Month projection**: the remaining days are projected from last year's comparable day (same event, else same weekday, else the median of the same comparison group) times the month's growth against last year. The month's mix of weekdays therefore counts.
+- **Day detail** opens a day by brand and variant, with average ticket and authorized amount.
+- **Summary**: total of the day and its rank in the year, peak hour, month to date, year to date, and the year's busiest day and busiest hour.
 - A missing hour is shown as missing data, never as zero volume.

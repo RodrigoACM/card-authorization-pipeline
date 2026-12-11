@@ -18,7 +18,7 @@ python generator.py --start 2026-01-02 --scenario low_volume --output generated-
 
 | Scenario | Expected data behavior |
 |---|---|
-| `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour. |
+| `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour, including Black Friday, its weekend, and Cyber Monday. |
 | `low_volume` | About 28% of the expected daily authorization count: valid data below the 30% threshold, held for manual review. |
 | `zero_amount` | Approved groups have a zero requested amount, giving the ingestion pipeline a data quality failure to catch. |
 | `high_declines` | A valid batch with a decline rate near 65%: published, and flagged with an alert only where the threshold in effect is 60% (from 2027-02-01). |
@@ -55,7 +55,7 @@ After each Bronze load, the same DAG runs `dbt build` on the [`dbt/`](dbt) proje
 
 ## Publish Gold for Tableau
 
-After a batch is accepted, the DAG's `publish_gold` task builds the Gold star schema and the reporting views that Tableau reads: an authorization fact, a daily fact, date, hour, brand, variant, and response dimensions, and views for the eight-day chart, month to date against the previous year, the 72-hour curve, and the day ranking. The decline-rate threshold is a versioned rule (70% until 2027-01-31, 60% from 2027-02-01) applied on each batch's reference date; a day above it is published with an alert email. See [Gold data model and decline-rate alert](docs/gold-data-model.md), with the entity-relationship diagram.
+After a batch is accepted, the DAG's `publish_gold` task builds the Gold star schema and the reporting views that Tableau reads: an authorization fact, a daily fact, date, hour, brand, variant, and response dimensions, and views for the daily report: the last 10 days with a moving average, the month day by day against the previous year with a projection for the rest of the month, the day detail by brand and variant, the 72-hour curve, and the authorization summary (rank in the year, peak hour, month and year to date, year records). The decline-rate threshold is a versioned rule (70% until 2027-01-31, 60% from 2027-02-01) applied on each batch's reference date; a day above it is published with an alert email. See [Gold data model and decline-rate alert](docs/gold-data-model.md), with the entity-relationship diagram.
 
 ## Project roadmap
 

@@ -56,7 +56,7 @@ class DeclineAlertEmailTest(unittest.TestCase):
 
 @unittest.skipUnless(TEST_DATABASE_URL and DBT_BIN, "TEST_DATABASE_URL or dbt is not available")
 class GoldPostgresTest(unittest.TestCase):
-    """February 2026 and February 2027, with a 65% decline spike in each period."""
+    """All of February 2026 and February 1-10, 2027, with a 65% decline spike in each period."""
 
     @classmethod
     def setUpClass(cls):
@@ -89,7 +89,7 @@ class GoldPostgresTest(unittest.TestCase):
         cls.missing_hour = 3                     # Removed from the reference date.
         cls.batches = {}
         all_days = (
-            days(date(2026, 2, 1), date(2026, 2, 10)) + [date(2026, 5, 9), date(2027, 1, 31)]
+            days(date(2026, 2, 1), date(2026, 2, 28)) + [date(2026, 5, 9), date(2027, 1, 31)]
             + days(date(2027, 2, 1), REFERENCE_DATE)
         )
         for day in all_days:
@@ -174,13 +174,12 @@ class GoldPostgresTest(unittest.TestCase):
         self.assertEqual(alerts, [(REFERENCE_DATE,)])
 
     def test_report_title_flags_the_february_spike(self):
-        reference_date, title, eight_day_start, month_start = self.conn.execute(
-            "SELECT reference_date, report_title, eight_day_start, month_to_date_start "
-            "FROM gold.rpt_report_context"
+        reference_date, title, month_start = self.conn.execute(
+            "SELECT reference_date, report_title, month_start FROM gold.rpt_report_context"
         ).fetchone()
         self.assertEqual(reference_date, REFERENCE_DATE)
         self.assertEqual(title, "Daily authorizations 2027-02-10 · Possible authorization issue")
-        self.assertEqual((eight_day_start, month_start), (date(2027, 2, 3), date(2027, 2, 1)))
+        self.assertEqual(month_start, date(2027, 2, 1))
 
     def test_daily_totals_and_weighted_ticket_match_the_batch(self):
         batch = self.batches[date(2027, 2, 2)]
@@ -194,38 +193,131 @@ class GoldPostgresTest(unittest.TestCase):
         self.assertEqual(total, batch["authorization_count"])
         self.assertAlmostEqual(float(ticket), authorized / approved_count / 100, places=2)
 
-    def test_eight_days_show_unpublished_days_as_missing(self):
+    def published_total(self, day):
+        if day in (self.undecided, date(2027, 2, 9)) or day not in self.batches:
+            return None
+        return self.batches[day]["authorization_count"]
+
+    def test_recent_days_have_moving_average_and_previous_week(self):
         rows = self.query(
             """
-            SELECT calendar_date, bool_and(is_published), sum(total_count), count(*)
-            FROM gold.rpt_eight_days GROUP BY calendar_date ORDER BY calendar_date
+            SELECT calendar_date, is_published, is_comparison_day, total_count,
+                   moving_average_total_count, moving_average_days, previous_week_total_count
+            FROM gold.rpt_recent_days ORDER BY calendar_date
             """
         )
-        self.assertEqual([row[0] for row in rows], days(date(2027, 2, 3), REFERENCE_DATE))
-        self.assertTrue(all(row[3] == 8 for row in rows))  # 2 brands x 4 variants.
+        self.assertEqual([row[0] for row in rows], days(date(2027, 2, 1), REFERENCE_DATE))
         by_day = {row[0]: row for row in rows}
         for missing in (self.undecided, date(2027, 2, 9)):
-            self.assertEqual(by_day[missing][1:3], (False, None))
+            self.assertEqual(by_day[missing][1], False)
+            self.assertIsNone(by_day[missing][3])
         self.assertEqual(
-            by_day[date(2027, 2, 4)][2], self.batches[date(2027, 2, 4)]["authorization_count"]
+            [row[0] for row in rows if row[2]], days(date(2027, 2, 8), REFERENCE_DATE)
         )
+        # Seven trailing calendar days, of which the published ones count.
+        window = [
+            self.published_total(day) for day in days(date(2027, 2, 4), REFERENCE_DATE)
+            if self.published_total(day) is not None
+        ]
+        reference = by_day[REFERENCE_DATE]
+        self.assertEqual(reference[5], len(window))
+        self.assertAlmostEqual(float(reference[4]), sum(window) / len(window), places=1)
+        self.assertIsNone(reference[6])  # 2027-02-03 has no decision.
+        self.assertEqual(by_day[date(2027, 2, 8)][6], self.published_total(date(2027, 2, 1)))
 
-    def test_month_to_date_compares_the_same_days_a_year_earlier(self):
-        rows = dict(self.query(
+    def test_month_is_compared_by_calendar_day_and_projected(self):
+        rows = {row[0]: row for row in self.query(
             """
-            SELECT period, sum(total_count) FROM gold.rpt_month_to_date
-            GROUP BY period
+            SELECT calendar_date, total_count, previous_year_date, previous_year_total_count,
+                   baseline_method, baseline_date, baseline_total_count, growth_factor,
+                   is_projection, projected_total_count
+            FROM gold.rpt_month_daily ORDER BY calendar_date
             """
+        )}
+        self.assertEqual(sorted(rows), days(date(2027, 2, 1), date(2027, 2, 28)))
+        # Aligned by calendar day, not by weekday.
+        self.assertEqual(rows[date(2027, 2, 13)][2:4], (
+            date(2026, 2, 13), self.batches[date(2026, 2, 13)]["authorization_count"]
         ))
-        previous = sum(self.batches[day]["authorization_count"] for day in days(date(2026, 2, 1), date(2026, 2, 10)))
-        current = sum(
-            self.batches[day]["authorization_count"]
-            for day in days(date(2027, 2, 1), REFERENCE_DATE)
-            if day not in (self.undecided, date(2027, 2, 9))
+        # A regular day is projected from the same weekday 364 days earlier.
+        thursday = rows[date(2027, 2, 11)]
+        self.assertEqual(thursday[4:6], ("same_weekday_last_year", date(2026, 2, 12)))
+        # Carnival 2027 is a holiday; last year's Monday is not comparable, so the
+        # baseline is the median of February 2026's Sundays.
+        carnival = rows[date(2027, 2, 8)]
+        sundays = sorted(self.batches[date(2026, 2, d)]["authorization_count"] for d in (1, 8, 15, 22))
+        self.assertEqual(carnival[4], "group_median_last_year")
+        self.assertAlmostEqual(float(carnival[6]), (sundays[1] + sundays[2]) / 2, places=1)
+        # Growth: actual / baseline over the elapsed published days.
+        elapsed = [row for day, row in rows.items() if day <= REFERENCE_DATE and row[1] is not None]
+        growth = sum(row[1] for row in elapsed) / sum(float(row[6]) for row in elapsed)
+        self.assertAlmostEqual(float(thursday[7]), growth, places=5)
+        self.assertEqual(thursday[9], round(float(thursday[6]) * float(thursday[7])))
+        self.assertTrue(all(row[8] == (day > REFERENCE_DATE) for day, row in rows.items()))
+        self.assertTrue(all(row[9] is not None for day, row in rows.items() if day > REFERENCE_DATE))
+        self.assertEqual(rows[REFERENCE_DATE][9], rows[REFERENCE_DATE][1])
+
+        summary = self.conn.execute(
+            """
+            SELECT month_label, cut_off_day, month_to_date_count, previous_year_month_to_date_count,
+                   previous_year_month_count, projected_month_count, unpublished_elapsed_days
+            FROM gold.rpt_month_summary
+            """
+        ).fetchone()
+        february_2026 = {d: self.batches[d]["authorization_count"] for d in days(date(2026, 2, 1), date(2026, 2, 28))}
+        month_to_date = sum(row[1] for row in elapsed)
+        projected = month_to_date + sum(row[9] for day, row in rows.items() if day > REFERENCE_DATE)
+        self.assertEqual(summary, (
+            "February 2027", 10, month_to_date,
+            sum(v for d, v in february_2026.items() if d.day <= 10), sum(february_2026.values()),
+            projected, 2,
+        ))
+
+    def test_day_detail_by_brand_and_variant(self):
+        rows = self.query(
+            """
+            SELECT brand, card_variant_label, total_count, authorized_amount_brl, average_ticket_brl
+            FROM gold.rpt_day_detail WHERE is_reference_date
+            """
         )
-        self.assertEqual(rows, {"previous_year": previous, "current": current})
-        labels = self.query("SELECT DISTINCT period, period_label FROM gold.rpt_month_to_date ORDER BY 1")
-        self.assertEqual(labels, [("current", "February 2027"), ("previous_year", "February 2026")])
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(sum(row[2] for row in rows), self.published_total(REFERENCE_DATE))
+        self.assertEqual({row[1] for row in rows}, {"International", "Gold", "Platinum", "BLK/INF"})
+        batch = self.batches[REFERENCE_DATE]
+        viva_gold = [
+            r for r in batch["records"]
+            if r["brand"] == "Viva" and r["card_variant"] == "Gold" and r["status"] == "approved"
+        ]
+        expected = sum(r["requested_amount_cents"] for r in viva_gold) / sum(r["authorization_count"] for r in viva_gold) / 100
+        ticket = next(row[4] for row in rows if row[0] == "Viva" and row[1] == "Gold")
+        self.assertAlmostEqual(float(ticket), expected, places=2)
+
+    def test_summary_has_rank_peak_hour_accumulated_and_records(self):
+        row = self.conn.execute(
+            """
+            SELECT total_count, year_to_date_volume_rank, peak_hour, peak_hour_label,
+                   peak_hour_count, month_to_date_count, year_to_date_count,
+                   year_busiest_day, year_busiest_day_count, year_busiest_hour_count
+            FROM gold.rpt_report_context
+            """
+        ).fetchone()
+        published_2027 = {
+            day: self.published_total(day) for day in self.batches
+            if day.year == 2027 and self.published_total(day) is not None
+        }
+        total = published_2027[REFERENCE_DATE]
+        hourly = {}
+        for r in self.batches[REFERENCE_DATE]["records"]:
+            hourly[r["hour"]] = hourly.get(r["hour"], 0) + r["authorization_count"]
+        peak = max(hourly, key=hourly.get)
+        busiest = max(published_2027, key=published_2027.get)
+        self.assertEqual(row[0], total)
+        self.assertEqual(row[1], 1 + sum(1 for v in published_2027.values() if v > total))
+        self.assertEqual(row[2:5], (peak, f"{peak:02d}h-{peak + 1:02d}h", hourly[peak]))
+        self.assertEqual(row[5], sum(v for d, v in published_2027.items() if d.month == 2))
+        self.assertEqual(row[6], sum(published_2027.values()))
+        self.assertEqual(row[7:9], (busiest, published_2027[busiest]))
+        self.assertGreaterEqual(row[9], row[4])
 
     def test_hourly_curve_has_72_hours_and_missing_hours_are_not_zero(self):
         rows = self.query(

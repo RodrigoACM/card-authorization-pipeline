@@ -105,6 +105,11 @@ models:
       - expression_is_true:
           arguments:
             expression: >-
+              peak_hour_count <= total_count and total_count <= month_to_date_count
+              and month_to_date_count <= year_to_date_count and year_to_date_volume_rank >= 1
+      - expression_is_true:
+          arguments:
+            expression: >-
               average_ticket_brl is null
               or average_ticket_brl = round(authorized_amount_cents::numeric / approved_count / 100, 2)
     columns:
@@ -130,7 +135,10 @@ models:
         data_tests: [not_null]
 
   - name: rpt_report_context
-    description: One row with the report's reference date (the latest published day), its decline check, and the report title.
+    description: >
+      One row with the report's reference date (the latest published day) and the authorization
+      summary: total and rank in the year, peak hour, month and year to date, year records, decline
+      check, and the report title.
     data_tests:
       - expression_is_true:
           arguments:
@@ -145,31 +153,51 @@ models:
       - name: reference_date
         data_tests: [unique, not_null]
 
-  - name: rpt_eight_days
-    description: Approved and declined authorizations of the eight days ending on the reference date, by brand and variant.
+  - name: rpt_recent_days
+    description: >
+      Approved and declined authorizations of the last recent_days_window days (10), with the
+      moving average, the same weekday one week earlier, and the last comparison_days days (3)
+      flagged for the comparison with the same weekdays of the previous week.
     data_tests:
-      - unique_combination:
-          arguments:
-            columns: [calendar_date, brand, card_variant]
-      - expression_is_true:
-          arguments:
-            expression: "is_published = (total_count is not null)"
-
-  - name: rpt_month_to_date
-    description: Month to date against the same month of the previous year, up to the same cut-off day, by brand and variant.
-    data_tests:
-      - unique_combination:
-          arguments:
-            columns: [calendar_date, brand, card_variant]
       - expression_is_true:
           arguments:
             expression: "is_published = (total_count is not null)"
     columns:
-      - name: period
+      - name: calendar_date
+        data_tests: [unique, not_null]
+
+  - name: rpt_month_daily
+    description: >
+      The reference month day by day against the same calendar days of the previous year, with a
+      projection for the rest of the month (last year's comparable day x growth factor).
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "not is_projection or total_count is null"
+      - expression_is_true:
+          arguments:
+            expression: "(projected_total_count is null) or is_projection or is_reference_date"
+      - expression_is_true:
+          arguments:
+            expression: "not is_reference_date or projected_total_count = total_count"
+    columns:
+      - name: calendar_date
+        data_tests: [unique, not_null]
+      - name: baseline_method
         data_tests:
           - accepted_values:
               arguments:
-                values: [current, previous_year]
+                values: [same_event_last_year, same_weekday_last_year, group_median_last_year]
+
+  - name: rpt_month_summary
+    description: Month header with month to date against last year, last year's full month, and the projected month total.
+
+  - name: rpt_day_detail
+    description: Day detail by brand and variant for every published day, with authorized amount and weighted average ticket.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [reference_date, brand, card_variant]
 
   - name: rpt_hourly_72h
     description: Hourly curve of the 72 hours ending with the reference date, by brand and variant. Missing hours are null, not zero.
