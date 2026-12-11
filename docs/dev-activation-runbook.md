@@ -137,7 +137,15 @@ uv pip install --python ~/.venvs/dbt/bin/python -r /mnt/c/Projetos/Pipeline/requ
 
 ## Q2. Test SMTP inbox (no database writes)
 
-Install [Mailpit](https://mailpit.axllent.org/docs/install/) in WSL and start it. SMTP listens on `127.0.0.1:1025` and the inbox opens at `http://127.0.0.1:8025`.
+Install [Mailpit](https://mailpit.axllent.org/docs/install/) in WSL and start it in its own terminal, bound to the IPv4 loopback:
+
+```bash
+mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025
+```
+
+SMTP listens on `127.0.0.1:1025` and the inbox opens at `http://127.0.0.1:8025`, from WSL and from the Windows browser. Keep the terminal open: the inbox exists only while Mailpit runs, and emails sent while it is down are lost (the quality decision is still recorded).
+
+Give the addresses explicitly. Mailpit is written in Go, where the default bind and `0.0.0.0` open an IPv6 dual-stack socket (`*:8025` in `ss -ltn`). With WSL mirrored networking, connections to `127.0.0.1` do not reach that socket, so both the browser and the pipeline's SMTP client get "connection refused". Check with `ss -ltn | grep -E '8025|1025'`: both lines must show `127.0.0.1`.
 
 ## Q3. Airflow settings (no database writes)
 
