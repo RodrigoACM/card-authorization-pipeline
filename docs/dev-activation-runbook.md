@@ -1,6 +1,6 @@
 # Development activation runbook
 
-This runbook takes the pipeline from tested code to its first load in `autorizacoes_dev`. Steps 1–4 write nothing to PostgreSQL. Steps 5 and 6 write to `autorizacoes_dev` only, and run only after the owner authorizes them. The first load is a single test reference date. The 2025 annual load waits for a separate authorization after this check.
+This runbook takes the pipeline from tested code to its first load in `autorizacoes_dev`. Steps 1–4 write nothing to PostgreSQL. Steps 5 and 6 write to `autorizacoes_dev` only, and run only after the owner authorizes them. The first load is a single test reference date. The 2026 annual load waits for a separate authorization after this check.
 
 ## What the migration creates
 
@@ -75,12 +75,12 @@ In PowerShell at the repository root, with the password in `$env:PGPASSWORD` or 
 
 ## 6. Load one test reference date (writes to `autorizacoes_dev`, needs authorization)
 
-Use **2025-01-02**, a regular Thursday inside the 2025 history. The annual load will later reload it in place, which also exercises reprocessing.
+Use **2026-01-02**, a regular Friday inside the 2026 history. The annual load will later reload it in place, which also exercises reprocessing.
 
 ```powershell
 $out = Join-Path $env:TEMP ('pipeline-input-' + [guid]::NewGuid())
-& .\.venv\Scripts\python.exe generator.py --start 2025-01-02 --output $out
-$file = Join-Path $out 'authorizations-2025-01-02.json'
+& .\.venv\Scripts\python.exe generator.py --start 2026-01-02 --output $out
+$file = Join-Path $out 'authorizations-2026-01-02.json'
 curl.exe -s -H 'Content-Type: application/json' --data-binary "@$file" 'http://127.0.0.1:8000/batches'
 ```
 
@@ -90,10 +90,10 @@ Expected receipt: `"status": "landed"` and `"pipeline_trigger": "triggered"`.
 
 | Check | Expected |
 |---|---|
-| Airflow run `authorizations-2025-01-02__<hash prefix>` | Success, with one task `load_bronze`. |
+| Airflow run `authorizations-2026-01-02__<hash prefix>` | Success, with one task `load_bronze`. |
 | `SELECT status, content_sha256, declared_row_count, loaded_row_count, declared_authorization_count, loaded_authorization_count, code_revision FROM audit.batch_loads;` | One row, `loaded`, hash equal to the receipt, declared totals equal to loaded totals, revision equal to the deployed commit. |
-| `SELECT count(*), sum(authorization_count), sum(authorized_amount_cents), count(DISTINCT load_id) FROM bronze.authorization_records WHERE batch_id = 'authorizations-2025-01-02';` | Row count and authorization total equal to the manifest, the amount equal to the file's sum, one load. |
-| `SELECT count(*) - count(DISTINCT (hour, brand, response_code)) FROM bronze.authorization_records WHERE batch_id = 'authorizations-2025-01-02';` | `0`: the declared grain is unique. |
+| `SELECT count(*), sum(authorization_count), sum(authorized_amount_cents), count(DISTINCT load_id) FROM bronze.authorization_records WHERE batch_id = 'authorizations-2026-01-02';` | Row count and authorization total equal to the manifest, the amount equal to the file's sum, one load. |
+| `SELECT count(*) - count(DISTINCT (hour, brand, response_code)) FROM bronze.authorization_records WHERE batch_id = 'authorizations-2026-01-02';` | `0`: the declared grain is unique. |
 | Send the same file again | HTTP 200, `already_landed`, `already_triggered`. No new Airflow run and no new audit row. |
 | Trigger the DAG manually in the UI with the same `batch_id` | A second `loaded` audit row. Bronze still has the same row count, now linked to the new load. |
 | Read-only check in `autorizacoes_prod` | Still no `audit` or `bronze` schema. |

@@ -1,20 +1,20 @@
 # Business rules
 
-These rules guide the quality, Silver, Gold, and reporting stages. They were agreed before the first database load and are versioned here, so later pull requests can cite them.
+All data in this project is fictional: synthetic card authorizations produced by the generator, with invented brands and response codes. These rules guide the quality, Silver, Gold, and reporting stages. They were agreed before the first database load and are versioned here, so later pull requests can cite them.
 
 ## Calendar and load window
 
 | Period | Purpose |
 |---|---|
-| 2025-01-01 to 2025-12-31 | Initial historical load. |
-| 2026-01-01 to 2026-02-28 | Demonstration, one reference date per pipeline run. |
+| 2026-01-01 to 2026-12-31 | Initial historical load. |
+| 2027-01-01 to 2027-02-28 | Demonstration, one reference date per pipeline run. |
 
 Holidays use the Sunday volume profile in the simulation and the Sunday comparison group in quality checks.
 
 | Year | Holidays |
 |---|---|
-| 2025 | 01-01, 04-18, 04-21, 05-01, 09-07, 10-12, 11-02, 11-15, 11-20, 12-25 |
-| 2026 (demo) | 01-01, plus 02-16 and 02-17 for Carnival |
+| 2026 | 01-01, 04-03, 04-21, 05-01, 09-07, 10-12, 11-02, 11-15, 11-20, 12-25 |
+| 2027 (demo) | 01-01, plus 02-08 and 02-09 for Carnival |
 
 Two calendar events have their own profile and are not treated as holidays:
 
@@ -40,8 +40,8 @@ Emails go to a local test SMTP server with a capture inbox, so the demo can show
 
 | Effective from | Alert when the decline rate is above |
 |---|---|
-| Start of history (2025-01-01) | 70% |
-| 2026-02-01 | 60% |
+| Start of history (2026-01-01) | 70% |
+| 2027-02-01 | 60% |
 
 The rule in effect on the batch's reference date applies, including on reprocessing. The demo uses two days with a 65% decline rate, one in each period: only the February day shows **Possible authorization issue** in the report title. Gold records the rate, the threshold, and the rule version applied to each day.
 
@@ -55,6 +55,6 @@ The rule in effect on the batch's reference date applies, including on reprocess
 
 - **Total volume** is approved + declined + timeout authorizations. Authorized volume and authorized amount are separate metrics.
 - **Day ranking** orders the days of the same year, up to the reference date, by total volume.
-- **Month to date** compares the current month with the same month of the previous year, up to the same cut-off day. For example, February 1–13, 2026 against February 1–13, 2025.
+- **Month to date** compares the current month with the same month of the previous year, up to the same cut-off day. For example, February 1–13, 2027 against February 1–13, 2026.
 - The eight-day approved and declined chart, the month-to-date comparison, and the 72-hour hourly curve are three separate views of the same data.
 - A missing hour is shown as missing data, never as zero volume.
