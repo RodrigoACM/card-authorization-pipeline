@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from generator import SCENARIOS
 
 from . import recent, rules
-from .batches import BatchRequestError, BatchSender
+from .batches import EXPECTED, BatchRequestError, BatchSender
 from .config import ALLOWED_DATABASE, Settings, TargetNotAllowed
 from .services import ServiceManager, UnknownService
 
@@ -31,6 +31,7 @@ class BatchRequest(BaseModel):
     reference_date: date
     scenario: str = "normal"
     replace: bool = False
+    delivery: str = "api"
 
 
 class RuleRequest(BaseModel):
@@ -80,6 +81,7 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
             "connection_id": settings.connection_id,
             "landing_dir": str(settings.landing_dir),
             "scenarios": list(SCENARIOS),
+            "expected": EXPECTED,
             "links": [
                 {"label": "GitHub repository", "url": settings.github_url},
                 {"label": "Airflow", "url": "http://127.0.0.1:8080"},
@@ -122,7 +124,8 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
     @app.post("/api/batches", dependencies=write)
     def send_batch(request: BatchRequest):
         try:
-            return sender.send(request.reference_date, request.scenario, request.replace)
+            return sender.send(request.reference_date, request.scenario, request.replace,
+                               request.delivery)
         except BatchRequestError as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
         except (URLError, OSError) as error:

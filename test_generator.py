@@ -93,6 +93,26 @@ class GeneratorTest(unittest.TestCase):
         approved = sum(r["authorization_count"] for r in rows if r["status"] == "approved")
         self.assertAlmostEqual(approved / batch["authorization_count"], 0.85, delta=0.01)
 
+    def test_invalid_file_scenarios_and_where_they_are_caught(self):
+        from contract import AuthorizationBatch
+        from generator import CONTRACT_SCENARIOS, RECORD_SCENARIOS
+
+        for scenario in RECORD_SCENARIOS:
+            with self.subTest(scenario=scenario):
+                batch = generate_batch(self.DAY, scenario=scenario)
+                AuthorizationBatch.model_validate_json(json.dumps(batch))  # The API lands it.
+                self.assertEqual(batch, generate_batch(self.DAY, scenario=scenario))
+        for scenario in CONTRACT_SCENARIOS:
+            with self.subTest(scenario=scenario), self.assertRaises(ValueError):
+                AuthorizationBatch.model_validate_json(json.dumps(generate_batch(self.DAY, scenario=scenario)))
+
+        duplicated = generate_batch(self.DAY, scenario="duplicate_key")
+        grains = [(r["hour"], r["brand"], r["card_variant"], r["response_code"])
+                  for r in duplicated["records"]]
+        self.assertEqual(len(grains) - len(set(grains)), 3)
+        broken_key = generate_batch(self.DAY, scenario="invalid_batch_key")
+        self.assertNotEqual(broken_key["batch_id"], f"authorizations-{self.DAY.isoformat()}")
+
     def test_scenarios_distinguish_invalid_data_from_operational_anomalies(self):
         normal = generate_batch(self.DAY)
         low_volume = generate_batch(self.DAY, scenario="low_volume")

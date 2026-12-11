@@ -140,6 +140,27 @@ class BatchSenderTest(PanelTestCase):
         self.assertFalse(landed.exists())
         self.assertEqual(len(post.calls), 1)
 
+    def test_landing_delivery_writes_the_file_and_notifies_airflow(self):
+        calls = []
+
+        class Notifier:
+            def notify(self, batch_id, reference_date, content_sha256):
+                calls.append((batch_id, reference_date, content_sha256))
+                return "triggered"
+
+        post = RecordingPost()
+        sender = BatchSender(self.settings, post=post, notifier_factory=Notifier)
+        result = sender.send(date(2027, 1, 13), "invalid_batch_key", delivery="landing")
+        landed = self.root / "landing" / "authorizations-2027-01-13.json"
+        self.assertEqual((result["outcome"], result["pipeline_trigger"]), ("landed", "triggered"))
+        self.assertEqual(post.calls, [])
+        self.assertTrue(landed.exists())
+        self.assertNotIn('"batch_id": "authorizations-2027-01-13"', landed.read_text(encoding="utf-8"))
+        self.assertEqual(calls[0][:2], ("authorizations-2027-01-13", "2027-01-13"))
+        self.assertIn("load_bronze", result["expected"])
+        with self.assertRaises(ValueError):
+            sender.send(date(2027, 1, 13), delivery="ftp")
+
     def test_refuses_production_and_bad_requests(self):
         post = RecordingPost()
         prod = make_settings(self.root, AUTH_DB_NAME="autorizacoes_prod")
