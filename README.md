@@ -1,0 +1,54 @@
+# Card Authorization Pipeline
+
+A local data engineering project for synthetic card authorizations. Each input row represents a count of authorizations and an aggregate authorized amount at the **date × hour × card brand × response code** grain. The portfolio demo will bring together Python, Airflow, PostgreSQL, dbt, and Tableau.
+
+## Run the generator
+
+Use Python 3.12 or 3.14. The generator itself uses the standard library.
+
+```shell
+python generator.py --start 2026-01-02
+```
+
+Use `--end` to generate an inclusive date range. The batch ID is stable for each date. To simulate a different payload for a date you already generated, use a separate output directory.
+
+```shell
+python generator.py --start 2026-01-02 --scenario low_volume --output generated-data/low-volume
+```
+
+| Scenario | Expected data behavior |
+|---|---|
+| `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour. |
+| `low_volume` | Approximately 30% of the expected daily authorization count. |
+| `zero_amount` | Approved groups have a zero authorized amount, giving the ingestion pipeline a data quality failure to catch. |
+| `high_declines` | A valid batch with an unusually high decline rate, giving the dashboard an operational anomaly to surface. |
+
+Repeat `--holiday YYYY-MM-DD` to apply the Sunday profile to specified holidays.
+
+## Start the local ingestion API
+
+Install the API and test dependencies in a project virtual environment:
+
+```shell
+python -m pip install -r requirements-dev.txt
+python -m unittest -v
+python -m uvicorn ingestion_api:app --host 127.0.0.1 --port 8000
+```
+
+In a second terminal, submit the JSON created above:
+
+```shell
+curl --header "Content-Type: application/json" \
+  --data-binary "@generated-data/authorizations-2026-01-02.json" \
+  http://127.0.0.1:8000/batches
+```
+
+The API writes into `landing/` by default. Set `AUTH_LANDING_DIR` to use a different directory. See the [batch contract](docs/batch-contract.md) for the manifest and replay rules.
+
+## Project roadmap
+
+The foundation includes the generator, local API, and landing zone. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
+
+## Resumo em português
+
+Projeto de portfólio com autorizações fictícias, ingestão incremental, testes de qualidade e rastreabilidade. A execução, o banco e o Tableau ficam locais. Este repositório reúne código, testes e documentação.
