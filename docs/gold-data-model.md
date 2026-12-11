@@ -141,18 +141,32 @@ erDiagram
 
 ## Reporting views for Tableau
 
-Every view is anchored on `rpt_report_context.reference_date`, the latest published day. Amounts are in BRL with two decimals.
+The views follow the daily report ("Diário"). Every view is anchored on `rpt_report_context.reference_date`, the latest published day. Amounts are in BRL with two decimals. Window sizes are dbt variables: `recent_days_window` (10), `moving_average_days` (7), and `comparison_days` (3).
 
 | View | Grain | For |
 |---|---|---|
-| `gold.rpt_report_context` | One row | Reference date, headline totals, decline rate, threshold, rule version, and `report_title`. |
-| `gold.rpt_eight_days` | Day × brand × variant, eight days | Approved and declined chart. A day that was not published has `is_published = false` and null counts. |
-| `gold.rpt_month_to_date` | Period × day × brand × variant | Month to date against the same days of the same month a year earlier (`current`, `previous_year`). |
+| `gold.rpt_report_context` | One row | Authorization summary: total of the day and its rank in the year so far, peak hour (`17h-18h`) and its volume, month to date, year to date, the year's busiest day and busiest hour, decline check, and `report_title`. |
+| `gold.rpt_recent_days` | Day, last 10 days | Approved and declined chart with the 7-day moving average and the same weekday one week earlier. The last 3 days are flagged (`is_comparison_day`) to compare them with the same 3 weekdays of the previous week. An unpublished day has null counts. |
+| `gold.rpt_month_daily` | Day of the reference month | The month day by day against the same calendar day of the previous year, plus the projection for the rest of the month (dashed line). |
+| `gold.rpt_month_summary` | One row | Month header: month to date against the same days last year, last year's full month, the growth factor, and the projected month total. |
+| `gold.rpt_day_detail` | Published day × brand × variant | Day detail: counts, authorized and declined amounts, and weighted average ticket. Shows the reference date by default; any published day can be opened. |
 | `gold.rpt_hourly_72h` | Hour × brand × variant, 72 hours | Hourly curve ending at 23:00 of the reference date. A missing hour has `is_missing_hour = true` and null counts, never zero. |
 | `gold.rpt_day_ranking` | Day of the reference year | Rank by total volume and by authorized amount, up to the reference date. |
 | `gold.rpt_daily_summary` | Published day | History with calendar attributes and the rule applied, for trends and pipeline health. |
 
 Brands appear together and side by side: filter or group on `brand` and `card_variant_label`. There are no acquirer or business-segment dimensions.
+
+### Month view and projection
+
+The month view is aligned by **calendar day**, not by weekday, on purpose: the shift of Saturdays, Sundays, and holidays between the two years stays visible.
+
+The projection is aligned by **weekday**, because volume follows the weekly curve: a month with five Saturdays projects five Saturday volumes. For each remaining day, `projected = baseline × growth_factor`:
+
+1. **Calendar event** (Black Friday, its Saturday and Sunday, Cyber Monday, Christmas Eve, the Saturday before Mother's Day): the same event last year.
+2. **Regular day**: the day 364 days earlier, the same weekday, when it is in the same comparison group and is not an event day.
+3. **Otherwise**, for example a holiday this year that was a weekday last year: the median of last year's same-month non-event days in the same comparison group, so a holiday is projected like last year's Sundays and holidays.
+
+`growth_factor` is the actual volume divided by the baseline over the elapsed published days of the month: marginal growth against last year. The reference day repeats its actual value so the dashed line starts there. Campaigns and other one-off events are not projected. `baseline_method` and `baseline_date` say which rule each day used.
 
 ## Versioned decline-rate rule
 
@@ -175,6 +189,6 @@ The generator's `high_declines` scenario produces about 65% declines, so the sam
 
 ## Tests
 
-dbt (`tag:gold`, severity `error`): unique grain and relationships to every dimension, counts and amounts by status adding up, the weighted ticket, one rule per published day, `assert_gold_reconciles_with_silver`, `assert_gold_publishes_only_accepted_loads`, and `assert_reporting_grids_are_complete` (8 days, 72 hours, and both month-to-date periods for every brand and variant).
+dbt (`tag:gold`, severity `error`): unique grain and relationships to every dimension, counts and amounts by status adding up, the weighted ticket, one rule per published day, `assert_gold_reconciles_with_silver`, `assert_gold_publishes_only_accepted_loads`, `assert_reporting_grids_are_complete` (10 days, 72 hours for every brand and variant, every day of the month), and `assert_report_summary_figures`: month and year to date equal the sum of the days, the peak hour holds the day's largest hour, the reference day's rank matches the ranking, the year's busiest day is the ranking's maximum, and the projected month equals the month to date plus the projections. The month view also checks that a projection appears only after the reference date.
 
-`test_gold.py` (PostgreSQL part, as in CI) loads February 2026 and February 2027 with a 65% spike on 2026-05-09, 2027-01-31, and 2027-02-10, a rejected day, and a day without a decision. It checks that only accepted loads are published, that v1 applies through 2027-01-31 and v2 from 2027-02-01, the report title, the eight-day, month-to-date, 72-hour, and ranking views, the publication audit, and that reprocessing 2026-05-09 keeps v1.
+`test_gold.py` (PostgreSQL part, as in CI) loads all of February 2026 and February 1–10, 2027, with a 65% spike on 2026-05-09, 2027-01-31, and 2027-02-10, a rejected day, and a day without a decision. It checks that only accepted loads are published, that v1 applies through 2027-01-31 and v2 from 2027-02-01, the report title, the moving average and previous-week comparison, the month view and its projection (same weekday, and Carnival projected from last year's Sundays), the day detail, the summary figures, the 72-hour curve, the ranking, the publication audit, and that reprocessing 2026-05-09 keeps v1.

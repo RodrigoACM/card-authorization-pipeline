@@ -61,12 +61,36 @@ CHRISTMAS_EVE_HOURLY_WEIGHTS = (
     8, 5, 4, 3, 3, 5, 10, 25, 52, 91, 126, 210,
     150, 100, 31, 18, 12, 9, 8, 7, 6, 6, 5, 5,
 )
+# Black Friday opens at midnight, so the early hours carry an online rush.
+BLACK_FRIDAY_HOURLY_WEIGHTS = (
+    40, 26, 14, 7, 4, 5, 10, 22, 36, 62, 92, 96,
+    76, 80, 84, 88, 94, 100, 106, 110, 86, 62, 40, 24,
+)
+# Black Friday weekend and Cyber Monday. The Saturday before Mother's Day
+# (1.70) stays the busiest day of the year.
+BLACK_FRIDAY_MULTIPLIERS = {0: 1.60, 1: 1.45, 2: 1.02, 3: 1.18}
 SCENARIOS = ("normal", "low_volume", "zero_amount", "high_declines")
 LOW_VOLUME_SHARE = 0.28
 
 
+def black_friday(year):
+    """The day after the fourth Thursday of November."""
+    first_of_november = date(year, 11, 1)
+    first_thursday = first_of_november + timedelta(days=(3 - first_of_november.weekday()) % 7)
+    return first_thursday + timedelta(days=22)
+
+
 def volume_profile(day, holidays):
     """Select the daily multiplier and hourly distribution."""
+    offset = (day - black_friday(day.year)).days
+    if offset == 0:
+        return BLACK_FRIDAY_MULTIPLIERS[0], BLACK_FRIDAY_HOURLY_WEIGHTS
+    if offset == 1:
+        return BLACK_FRIDAY_MULTIPLIERS[1], DEFAULT_HOURLY_WEIGHTS
+    if offset == 2:
+        return BLACK_FRIDAY_MULTIPLIERS[2], SUNDAY_HOURLY_WEIGHTS
+    if offset == 3:
+        return BLACK_FRIDAY_MULTIPLIERS[3], DEFAULT_HOURLY_WEIGHTS
     first_of_may = date(day.year, 5, 1)
     second_sunday = first_of_may + timedelta(
         days=(6 - first_of_may.weekday()) % 7 + 7

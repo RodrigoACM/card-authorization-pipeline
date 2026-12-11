@@ -26,6 +26,10 @@ vars:
   low_volume_max_ratio: 0.30
   volume_baseline_days: 8
   volume_baseline_min_days: 4
+  # Daily report (Gold reporting views).
+  recent_days_window: 10       # days in the approved/declined chart
+  moving_average_days: 7       # trailing calendar days in the moving average
+  comparison_days: 3           # last N days against the same N weekdays a week earlier
 
 on-run-start:
   - "{{ assert_allowed_database() }}"
