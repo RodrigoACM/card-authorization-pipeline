@@ -1,0 +1,191 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: Calendar dimension with holidays, comparison groups, calendar events, and the same date one year earlier.
+    columns:
+      - name: calendar_date
+        description: Primary key.
+        data_tests: [unique, not_null]
+
+  - name: dim_hour
+    description: Hours of the day, 0 to 23, with a label and day period.
+    columns:
+      - name: hour
+        description: Primary key.
+        data_tests: [unique, not_null]
+
+  - name: dim_brand
+    description: Fictional card brands (Viva, Blaster Card).
+    columns:
+      - name: brand
+        description: Primary key.
+        data_tests: [unique, not_null]
+
+  - name: dim_card_variant
+    description: Card variants (International, Gold, Platinum, Black/Infinite) and their report labels.
+    columns:
+      - name: card_variant
+        description: Primary key.
+        data_tests: [unique, not_null]
+
+  - name: dim_response
+    description: Fictional response codes, descriptions, and implied status.
+    columns:
+      - name: response_code
+        description: Primary key.
+        data_tests: [unique, not_null]
+
+  - name: fct_authorizations
+    description: >
+      Published authorization groups of accepted batches at the date x hour x brand x card variant
+      x response code grain. Counts are split by status so rates can be weighted by summing first.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [reference_date, hour, brand, card_variant, response_code]
+      - expression_is_true:
+          arguments:
+            expression: "approved_count + declined_count + timeout_count = authorization_count"
+      - expression_is_true:
+          arguments:
+            expression: >-
+              authorized_amount_cents + declined_amount_cents + timeout_amount_cents
+              = requested_amount_cents
+    columns:
+      - name: reference_date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: calendar_date
+      - name: hour
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_hour')
+                field: hour
+      - name: brand
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_brand')
+                field: brand
+      - name: card_variant
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_card_variant')
+                field: card_variant
+      - name: response_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_response')
+                field: response_code
+      - name: batch_id
+        data_tests: [not_null]
+      - name: load_id
+        data_tests: [not_null]
+
+  - name: fct_daily_authorizations
+    description: >
+      One row per published day with totals, rates, weighted average ticket, and the decline-rate
+      rule in effect on the reference date (threshold and version). is_decline_alert flags valid
+      days above the threshold; they are published with an alert, never held back.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "is_decline_alert = coalesce(decline_rate > decline_rate_threshold, false)"
+      - expression_is_true:
+          arguments:
+            expression: >-
+              average_ticket_brl is null
+              or average_ticket_brl = round(authorized_amount_cents::numeric / approved_count / 100, 2)
+    columns:
+      - name: reference_date
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: calendar_date
+      - name: batch_id
+        data_tests: [unique, not_null]
+      - name: decline_rule_version
+        description: Version of the decline-rate rule applied, from the alert_rules seed.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('alert_rules')
+                field: rule_version
+      - name: decline_rate_threshold
+        data_tests: [not_null]
+
+  - name: rpt_report_context
+    description: One row with the report's reference date (the latest published day), its decline check, and the report title.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "is_decline_alert = (report_title like '%Possible authorization issue')"
+    columns:
+      - name: reference_date
+        data_tests: [unique]
+
+  - name: rpt_daily_summary
+    description: Every published day with amounts in BRL, calendar attributes, and the decline-rate rule applied.
+    columns:
+      - name: reference_date
+        data_tests: [unique, not_null]
+
+  - name: rpt_eight_days
+    description: Approved and declined authorizations of the eight days ending on the reference date, by brand and variant.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [calendar_date, brand, card_variant]
+      - expression_is_true:
+          arguments:
+            expression: "is_published = (total_count is not null)"
+
+  - name: rpt_month_to_date
+    description: Month to date against the same month of the previous year, up to the same cut-off day, by brand and variant.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [calendar_date, brand, card_variant]
+      - expression_is_true:
+          arguments:
+            expression: "is_published = (total_count is not null)"
+    columns:
+      - name: period
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [current, previous_year]
+
+  - name: rpt_hourly_72h
+    description: Hourly curve of the 72 hours ending with the reference date, by brand and variant. Missing hours are null, not zero.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [hour_start, brand, card_variant]
+      - expression_is_true:
+          arguments:
+            expression: "is_missing_hour = (total_count is null)"
+      - expression_is_true:
+          arguments:
+            expression: "hour_sequence between 1 and 72"
+
+  - name: rpt_day_ranking
+    description: Days of the reference year up to the reference date, ranked by total volume and by authorized amount.
+    columns:
+      - name: reference_date
+        data_tests: [unique, not_null]

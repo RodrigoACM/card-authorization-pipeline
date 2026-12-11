@@ -47,12 +47,37 @@ seeds:
       +column_types:
         holiday_date: date
         holiday_name: text
+    card_brands:
+      +column_types:
+        brand: text
+        brand_rank: smallint
+    # Versioned alert rules. A row applies from effective_from to effective_to,
+    # inclusive; an empty effective_to means "until further notice". Change a
+    # threshold by closing the current row and adding a new version, never by
+    # editing a past one, so reprocessing an old day applies the rule of its
+    # reference date.
+    alert_rules:
+      +column_types:
+        rule_version: text
+        metric: text
+        effective_from: date
+        effective_to: date
+        threshold: numeric(5, 4)
+        description: text
 
 models:
   card_authorizations:
     silver:
       +schema: silver
       +materialized: table
+    # Gold is published only for accepted batches, by the publish_gold task
+    # after the quality decision. build_silver excludes tag:gold.
+    gold:
+      +schema: gold
+      +materialized: table
+      +tags: ["gold"]
+      reporting:
+        +materialized: view
 
 data_tests:
   card_authorizations:

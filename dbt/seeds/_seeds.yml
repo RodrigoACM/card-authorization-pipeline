@@ -16,3 +16,31 @@ seeds:
     columns:
       - name: holiday_date
         data_tests: [unique, not_null]
+  - name: card_brands
+    description: Fictional card brands and their display order.
+    columns:
+      - name: brand
+        data_tests: [unique, not_null]
+  - name: alert_rules
+    description: >
+      Versioned alert rules with effective dates. The rule in effect on a batch's reference date
+      applies, including on reprocessing. Close a version with effective_to and add a new one;
+      never edit a past version.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "effective_to is null or effective_to >= effective_from"
+      - expression_is_true:
+          arguments:
+            expression: "threshold > 0 and threshold < 1"
+    columns:
+      - name: rule_version
+        data_tests: [unique, not_null]
+      - name: metric
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [decline_rate]
+      - name: effective_from
+        data_tests: [not_null]

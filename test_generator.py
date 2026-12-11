@@ -89,7 +89,8 @@ class GeneratorTest(unittest.TestCase):
         self.assertEqual(spike["authorization_count"], normal["authorization_count"])
         declined = sum(r["authorization_count"] for r in spike["records"] if r["status"] == "declined")
         timeout = sum(r["authorization_count"] for r in spike["records"] if r["status"] == "timeout")
-        self.assertGreater(declined / (spike["authorization_count"] - timeout), 0.70)
+        # About 65%: alerts under the 60% threshold, not under the 70% one.
+        self.assertAlmostEqual(declined / (spike["authorization_count"] - timeout), 0.65, delta=0.02)
         self.assertTrue(all(r["requested_amount_cents"] > 0 for r in spike["records"]))
 
     def test_variants_have_scaled_tickets_and_declines_carry_value(self):

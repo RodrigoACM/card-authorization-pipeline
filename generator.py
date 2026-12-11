@@ -41,7 +41,9 @@ RESPONSES = (
     ("91", "timeout"),
 )
 RESPONSE_WEIGHTS = (85, 6, 3, 2, 1, 2, 1)
-HIGH_DECLINE_WEIGHTS = (25, 42, 14, 8, 4, 6, 1)
+# About 65% declined: above the 60% threshold in effect from 2027-02-01 and
+# below the 70% threshold before it, so the same spike alerts only in February.
+HIGH_DECLINE_WEIGHTS = (35, 37, 12, 7, 4, 5, 1)
 WEEKDAY_MULTIPLIERS = (0.90, 0.93, 0.96, 1.00, 1.12, 1.28, 0.81)
 DEFAULT_HOURLY_WEIGHTS = (
     8, 5, 4, 3, 3, 5, 10, 22, 34, 58, 86, 88,
