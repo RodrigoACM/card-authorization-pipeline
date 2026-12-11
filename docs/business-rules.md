@@ -21,13 +21,28 @@ Two calendar events have their own profile and are not treated as holidays:
 - **December 24** holds the busiest hour of the year.
 - **The Saturday before Mother's Day** holds the busiest day of the year.
 
+## Brands, variants, and amounts
+
+Two fictional brands, **Viva** and **Blaster Card**, each offer the same four variants. The generator uses this mix and these average tickets:
+
+| Variant | Share of authorizations | Average ticket |
+|---|---:|---:|
+| International | 50% | about R$ 105 |
+| Gold | 28% | about R$ 155 |
+| Platinum | 16% | about R$ 280 |
+| Black/Infinite (BLK/INF) | 6% | about R$ 700 |
+
+The overall average ticket of approved authorizations is close to R$ 182. Every record carries the requested amount, whatever its status: the authorized amount is the requested amount of approved records, and the declined amount shows the value left on the table. Requests declined for insufficient funds (code 51) are larger on average, and a few are extreme, up to R$ 50,000 for Black/Infinite. The largest request of each group is kept, so these outliers stay visible after aggregation.
+
+Reports show both brands together, with a breakdown by brand and by variant.
+
 ## Load quality and business anomalies
 
 Load quality decides whether a batch can be published. Business anomalies describe valid data and never block it.
 
 | Case | Detection | Outcome | Email |
 |---|---|---|---|
-| Invalid load | The file does not reconcile with its manifest, for example a different record count or authorization total, or an approved group has a zero authorized amount. | Rejected. The previous published output remains available. | Rejected load |
+| Invalid load | The file does not reconcile with its manifest, for example a different record count or authorization total, or an approved group has a zero requested amount. | Rejected. The previous published output remains available. | Rejected load |
 | Low volume | The manifest reconciles, but the total volume is at most 30% of the expected volume for a comparable day (same weekday group, with Sundays and holidays compared together). | Pending review. A reviewer approves or rejects it in the Airflow UI, and the decision is recorded for the batch. | Pending review |
 | Decline spike | Valid data whose decline rate exceeds the threshold in effect on the reference date. | Published with an alert. | Operational anomaly published |
 | Transient failure | A retryable error, such as a database connection failure. | Retried. A permanent failure is reported only after the retries are exhausted. | Permanent failure |

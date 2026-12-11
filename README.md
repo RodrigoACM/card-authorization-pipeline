@@ -1,6 +1,6 @@
 # Card Authorization Pipeline
 
-A local data engineering project for synthetic (fictional, generated) card authorizations. Each input row represents a count of authorizations and an aggregate authorized amount at the **date × hour × card brand × response code** grain. The portfolio demo will bring together Python, Airflow, PostgreSQL, dbt, and Tableau.
+A local data engineering project for synthetic (fictional, generated) card authorizations. Each input row represents a count of authorizations and an aggregate authorized amount at the **date × hour × card brand × card variant × response code** grain. The portfolio demo will bring together Python, Airflow, PostgreSQL, dbt, and Tableau.
 
 ## Run the generator
 
@@ -20,7 +20,7 @@ python generator.py --start 2026-01-02 --scenario low_volume --output generated-
 |---|---|
 | `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour. |
 | `low_volume` | Approximately 30% of the expected daily authorization count. |
-| `zero_amount` | Approved groups have a zero authorized amount, giving the ingestion pipeline a data quality failure to catch. |
+| `zero_amount` | Approved groups have a zero requested amount, giving the ingestion pipeline a data quality failure to catch. |
 | `high_declines` | A valid batch with an unusually high decline rate, giving the dashboard an operational anomaly to surface. |
 
 Repeat `--holiday YYYY-MM-DD` to apply the Sunday profile to specified holidays.

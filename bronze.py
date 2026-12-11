@@ -30,7 +30,7 @@ class LoadResult:
     batch_id: str
     row_count: int
     authorization_count: int
-    authorized_amount_cents: int
+    requested_amount_cents: int
 
 
 def read_landed_batch(
@@ -72,9 +72,10 @@ def code_revision(repository: Path) -> str | None:
 
 INSERT_RECORD = """
     INSERT INTO bronze.authorization_records (
-        batch_id, record_number, reference_date, hour, brand, response_code, status,
-        authorization_count, authorized_amount_cents, content_sha256, load_id
-    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        batch_id, record_number, reference_date, format_version, hour, brand, card_variant,
+        response_code, status, authorization_count, requested_amount_cents,
+        max_requested_amount_cents, content_sha256, load_id
+    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 
@@ -124,16 +125,17 @@ def run_bronze_load(
             with conn.cursor() as cursor:
                 cursor.executemany(INSERT_RECORD, [
                     (
-                        batch.batch_id, number, landed.reference_date, row.hour, row.brand,
-                        row.response_code, row.status, row.authorization_count,
-                        row.authorized_amount_cents, landed.content_sha256, load_id,
+                        batch.batch_id, number, landed.reference_date, batch.format_version,
+                        row.hour, row.brand, row.card_variant, row.response_code, row.status,
+                        row.authorization_count, row.requested_amount_cents,
+                        row.max_requested_amount_cents, landed.content_sha256, load_id,
                     )
                     for number, row in enumerate(batch.records, 1)
                 ])
             rows, authorizations, amount = conn.execute(
                 """
                 SELECT count(*), coalesce(sum(authorization_count), 0),
-                       coalesce(sum(authorized_amount_cents), 0)
+                       coalesce(sum(requested_amount_cents), 0)
                 FROM bronze.authorization_records
                 WHERE batch_id = %s
                 """,
@@ -150,7 +152,7 @@ def run_bronze_load(
                 SET status = 'loaded', reference_date = %s, content_sha256 = %s,
                     declared_row_count = %s, declared_authorization_count = %s,
                     loaded_row_count = %s, loaded_authorization_count = %s,
-                    loaded_amount_cents = %s, finished_at = clock_timestamp()
+                    loaded_requested_amount_cents = %s, finished_at = clock_timestamp()
                 WHERE load_id = %s
                 """,
                 (
@@ -174,5 +176,5 @@ def run_bronze_load(
         batch_id=batch_id,
         row_count=rows,
         authorization_count=authorizations,
-        authorized_amount_cents=amount,
+        requested_amount_cents=amount,
     )

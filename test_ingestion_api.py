@@ -63,7 +63,8 @@ class IngestionAPITest(unittest.TestCase):
         self.assertEqual(first.status_code, 201)
         original = self.file.read_bytes()
         different = self.batch | {"records": [row.copy() for row in self.batch["records"]]}
-        different["records"][0]["authorized_amount_cents"] += 1
+        different["records"][0]["requested_amount_cents"] += 1
+        different["records"][0]["max_requested_amount_cents"] += 1
         response = self.client.post("/batches", json=different)
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.file.read_bytes(), original)
@@ -73,7 +74,8 @@ class IngestionAPITest(unittest.TestCase):
             {"row_count": self.batch["row_count"] - 1},
             {"authorization_count": self.batch["authorization_count"] + 1},
             {"format_version": True},
-            {"format_version": 2},
+            {"format_version": 1},
+            {"format_version": 3},
             {"batch_id": "authorizations-2026-01-03"},
             {"reference_date": "2026-02-30"},
             {"row_count": str(self.batch["row_count"])},
@@ -130,7 +132,8 @@ class AirflowTriggerTest(unittest.TestCase):
         self.assertEqual(self.notifier.calls, [])
         self.client.post("/batches", json=self.batch)
         different = self.batch | {"records": [row.copy() for row in self.batch["records"]]}
-        different["records"][0]["authorized_amount_cents"] += 1
+        different["records"][0]["requested_amount_cents"] += 1
+        different["records"][0]["max_requested_amount_cents"] += 1
         self.assertEqual(self.client.post("/batches", json=different).status_code, 409)
         self.assertEqual(len(self.notifier.calls), 1)
 

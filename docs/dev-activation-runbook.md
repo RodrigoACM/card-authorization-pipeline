@@ -92,7 +92,7 @@ Expected receipt: `"status": "landed"` and `"pipeline_trigger": "triggered"`.
 |---|---|
 | Airflow run `authorizations-2026-01-02__<hash prefix>` | Success, with one task `load_bronze`. |
 | `SELECT status, content_sha256, declared_row_count, loaded_row_count, declared_authorization_count, loaded_authorization_count, code_revision FROM audit.batch_loads;` | One row, `loaded`, hash equal to the receipt, declared totals equal to loaded totals, revision equal to the deployed commit. |
-| `SELECT count(*), sum(authorization_count), sum(authorized_amount_cents), count(DISTINCT load_id) FROM bronze.authorization_records WHERE batch_id = 'authorizations-2026-01-02';` | Row count and authorization total equal to the manifest, the amount equal to the file's sum, one load. |
+| `SELECT count(*), sum(authorization_count), sum(requested_amount_cents), count(DISTINCT load_id) FROM bronze.authorization_records WHERE batch_id = 'authorizations-2026-01-02';` | Row count and authorization total equal to the manifest, the amount equal to the file's sum, one load. |
 | `SELECT count(*) - count(DISTINCT (hour, brand, response_code)) FROM bronze.authorization_records WHERE batch_id = 'authorizations-2026-01-02';` | `0`: the declared grain is unique. |
 | Send the same file again | HTTP 200, `already_landed`, `already_triggered`. No new Airflow run and no new audit row. |
 | Trigger the DAG manually in the UI with the same `batch_id` | A second `loaded` audit row. Bronze still has the same row count, now linked to the new load. |

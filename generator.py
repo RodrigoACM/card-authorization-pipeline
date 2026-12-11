@@ -1,4 +1,9 @@
-"""Generate synthetic JSON batches by date, hour, brand, and response code."""
+"""Generate synthetic (fictional) card authorization batches as JSON.
+
+The grain is date x hour x card brand x card variant x response code. Each record
+aggregates many authorizations: there are no individual transactions or card
+numbers.
+"""
 
 from argparse import ArgumentParser
 from datetime import date, timedelta
@@ -10,6 +15,22 @@ from landing import write_once
 
 
 CARD_BRANDS = ("Viva", "Blaster Card")
+# Variant mix and average ticket in BRL cents. The mix gives an overall
+# average ticket close to R$ 182.
+CARD_VARIANTS = ("International", "Gold", "Platinum", "Black/Infinite")
+VARIANT_SHARES = (0.50, 0.28, 0.16, 0.06)
+VARIANT_TICKETS_CENTS = (10_500, 15_500, 28_000, 70_000)
+# Requests declined for insufficient funds tend to be larger.
+RESPONSE_TICKET_FACTORS = {"51": 1.6}
+# Occasional very large requests declined for insufficient funds.
+OUTLIER_CODE = "51"
+OUTLIER_PROBABILITY = {"International": 0.01, "Gold": 0.02, "Platinum": 0.04, "Black/Infinite": 0.08}
+OUTLIER_RANGE_CENTS = {
+    "International": (300_000, 1_000_000),
+    "Gold": (500_000, 1_500_000),
+    "Platinum": (1_000_000, 3_000_000),
+    "Black/Infinite": (2_000_000, 5_000_000),
+}
 RESPONSES = (
     ("00", "approved"),
     ("51", "declined"),
@@ -71,6 +92,20 @@ def allocate(total, weights):
     return counts
 
 
+def request_amounts(rng, count, ticket, code, variant):
+    """Return the group's total requested amount and its largest single request."""
+    average = round(ticket * RESPONSE_TICKET_FACTORS.get(code, 1.0) * rng.uniform(0.92, 1.08))
+    amount = count * average
+    if count == 1:
+        return amount, amount
+    largest = min(amount, round(average * rng.uniform(4, 9)))
+    if code == OUTLIER_CODE and rng.random() < OUTLIER_PROBABILITY[variant]:
+        outlier = rng.randint(*OUTLIER_RANGE_CENTS[variant])
+        amount += outlier - average
+        largest = max(largest, outlier)
+    return amount, largest
+
+
 def generate_batch(day, seed=42, scenario="normal", holidays=()):
     if scenario not in SCENARIOS:
         raise ValueError(f"Unknown scenario: {scenario}")
@@ -90,36 +125,36 @@ def generate_batch(day, seed=42, scenario="normal", holidays=()):
 
     for hour, hour_count in enumerate(hourly_counts):
         viva_share = rng.uniform(0.47, 0.53)
-        brand_counts = allocate(
-            hour_count, (viva_share, 1 - viva_share)
-        )
-        for brand, brand_count in zip(
-            CARD_BRANDS, brand_counts, strict=True
-        ):
-            weights = [weight * rng.uniform(0.95, 1.05) for weight in response_weights]
-            response_counts = allocate(brand_count, weights)
-            for (code, status), authorization_count in zip(
-                RESPONSES, response_counts, strict=True
+        brand_counts = allocate(hour_count, (viva_share, 1 - viva_share))
+        for brand, brand_count in zip(CARD_BRANDS, brand_counts, strict=True):
+            shares = [share * rng.uniform(0.95, 1.05) for share in VARIANT_SHARES]
+            variant_counts = allocate(brand_count, shares)
+            for variant, ticket, variant_count in zip(
+                CARD_VARIANTS, VARIANT_TICKETS_CENTS, variant_counts, strict=True
             ):
-                if authorization_count == 0:
-                    continue
-                ticket_cents = rng.randint(10_000, 18_000)
-                authorized_amount = authorization_count * ticket_cents
-                if status != "approved" or scenario == "zero_amount":
-                    authorized_amount = 0
-                rows.append({
-                    "hour": hour,
-                    "brand": brand,
-                    "response_code": code,
-                    "status": status,
-                    "authorization_count": authorization_count,
-                    "authorized_amount_cents": authorized_amount,
-                })
+                weights = [weight * rng.uniform(0.95, 1.05) for weight in response_weights]
+                response_counts = allocate(variant_count, weights)
+                for (code, status), count in zip(RESPONSES, response_counts, strict=True):
+                    if count == 0:
+                        continue
+                    amount, largest = request_amounts(rng, count, ticket, code, variant)
+                    if status == "approved" and scenario == "zero_amount":
+                        amount = largest = 0
+                    rows.append({
+                        "hour": hour,
+                        "brand": brand,
+                        "card_variant": variant,
+                        "response_code": code,
+                        "status": status,
+                        "authorization_count": count,
+                        "requested_amount_cents": amount,
+                        "max_requested_amount_cents": largest,
+                    })
 
     return {
         "batch_id": f"authorizations-{day.isoformat()}",
         "reference_date": day.isoformat(),
-        "format_version": 1,
+        "format_version": 2,
         "row_count": len(rows),
         "authorization_count": volume,
         "records": rows,
