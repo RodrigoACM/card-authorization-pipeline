@@ -28,6 +28,7 @@ The receipt's `pipeline_trigger` field reports `triggered`, `already_triggered`,
 |---|---|
 | `AIRFLOW_API_URL` | Airflow base URL, such as `http://127.0.0.1:8080`. When unset, the trigger is `disabled`. |
 | `AIRFLOW_API_USERNAME`, `AIRFLOW_API_PASSWORD` | Airflow user for the token endpoint. Keep them in the local environment, never in Git. |
+| `AIRFLOW_API_PASSWORD_FILE` | Used when `AIRFLOW_API_PASSWORD` is unset: the JSON file where Airflow's simple auth manager stores generated passwords by user, so the password is never typed or copied. |
 | `AIRFLOW_BATCH_DAG_ID` | Defaults to `authorization_batch_bronze`. |
 
 ## The DAG
@@ -43,14 +44,14 @@ Reprocessing a batch replaces its rows and adds an audit row, so Bronze never ho
 
 | Airflow setting | Purpose |
 |---|---|
-| `AUTH_LANDING_DIR` | The landing directory as Airflow sees it, such as `/mnt/c/Projetos/Pipeline/landing` in WSL. |
+| `AUTH_LANDING_DIR` | The landing directory as Airflow sees it. Defaults to `landing` in this repository, which is where the API writes when started from the repository root. |
 | `AUTH_PIPELINE_CONN_ID` | Airflow connection to the target database. Defaults to `authorization_pipeline_dev`. The connection's schema field holds the database name. |
 
 The Airflow environment also needs `psycopg[binary]`, and its DAGs folder must include this repository's `dags` directory. The DAG adds the repository root to `sys.path` to import `bronze` and `contract`.
 
 ## Tables
 
-Apply `sql/migrations` with `migrate.py`. It refuses to run DDL unless `--expect-database` matches the connected database, and it records each applied migration in `public.schema_migrations`.
+In WSL, `scripts/setup_dev_database.sh` asks for the PostgreSQL user and password, applies the migrations to `autorizacoes_dev`, and creates the Airflow connection. It loads no data. To apply migrations by hand, use `migrate.py`. It refuses to run DDL unless `--expect-database` matches the connected database, and it records each applied migration in `public.schema_migrations`.
 
 **`audit.batch_loads`**: one row per load attempt.
 

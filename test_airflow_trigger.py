@@ -1,7 +1,9 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
 import socket
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest import mock
@@ -110,6 +112,19 @@ class AirflowNotifierTest(unittest.TestCase):
             notifier = notifier_from_env()
         self.assertIsInstance(notifier, AirflowNotifier)
         self.assertEqual(notifier.dag_id, "authorization_batch_bronze")
+
+    def test_reads_password_from_airflow_generated_file(self):
+        with TemporaryDirectory() as directory:
+            password_file = Path(directory) / "passwords.json"
+            password_file.write_text(json.dumps({"tester": "fixture-password"}))
+            settings = {
+                "AIRFLOW_API_URL": "http://127.0.0.1:8080",
+                "AIRFLOW_API_USERNAME": "tester",
+                "AIRFLOW_API_PASSWORD_FILE": str(password_file),
+            }
+            with mock.patch.dict(os.environ, settings, clear=True):
+                notifier = notifier_from_env()
+        self.assertEqual(notifier.password, "fixture-password")
 
 
 if __name__ == "__main__":

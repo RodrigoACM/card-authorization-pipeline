@@ -7,7 +7,8 @@ separate arrival check for the previous day belongs to the quality stage.
 
 Runtime settings on the Airflow side:
 
-- ``AUTH_LANDING_DIR``: the landing directory as Airflow sees it.
+- ``AUTH_LANDING_DIR``: the landing directory as Airflow sees it. Defaults to
+  ``landing`` in this repository, the API's default when started from the root.
 - ``AUTH_PIPELINE_CONN_ID``: Airflow connection to the target PostgreSQL
   database, ``authorization_pipeline_dev`` by default.
 """
@@ -58,7 +59,7 @@ def authorization_batch_bronze():
 
         context = get_current_context()
         params = context["params"]
-        landing_dir = Path(os.environ["AUTH_LANDING_DIR"])
+        landing_dir = Path(os.getenv("AUTH_LANDING_DIR", str(REPOSITORY / "landing")))
         connection = BaseHook.get_connection(
             os.getenv("AUTH_PIPELINE_CONN_ID", "authorization_pipeline_dev")
         )
