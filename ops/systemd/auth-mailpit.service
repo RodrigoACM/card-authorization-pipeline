@@ -1,0 +1,15 @@
+[Unit]
+Description=Mailpit test inbox (SMTP 127.0.0.1:1025, UI 127.0.0.1:8025)
+PartOf=card-authorization-pipeline.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+# Explicit IPv4 addresses: with WSL mirrored networking, the default dual-stack
+# socket refuses connections to 127.0.0.1.
+ExecStart=@MAILPIT_BIN@ --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=card-authorization-pipeline.target

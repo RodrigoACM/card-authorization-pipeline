@@ -1,0 +1,166 @@
+"""Local control panel: portfolio links, service status and restarts, batch
+triggers, and the versioned decline-rate rule.
+
+    python -m uvicorn control_panel.app:app --host 127.0.0.1 --port 8090
+
+It binds to the loopback only and has no login, like the other local tools.
+Write requests must carry the X-Control-Panel header, which a page on another
+site cannot send without a CORS preflight that this app never answers.
+"""
+
+from datetime import date
+from pathlib import Path
+from urllib.error import URLError
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+from generator import SCENARIOS
+
+from . import recent, rules
+from .batches import BatchRequestError, BatchSender
+from .config import ALLOWED_DATABASE, Settings, TargetNotAllowed
+from .services import ServiceManager, UnknownService
+
+STATIC = Path(__file__).resolve().parent / "static"
+ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
+
+
+class BatchRequest(BaseModel):
+    reference_date: date
+    scenario: str = "normal"
+    replace: bool = False
+
+
+class RuleRequest(BaseModel):
+    threshold: str = Field(examples=["0.55"])
+    effective_from: date
+
+
+def require_panel_header(request: Request) -> None:
+    if request.headers.get("x-control-panel") != "1":
+        raise HTTPException(status_code=403, detail="Missing X-Control-Panel header.")
+
+
+def create_app(settings: Settings | None = None, services: ServiceManager | None = None,
+               sender: BatchSender | None = None, recent_reader=recent.recent_batches) -> FastAPI:
+    settings = settings or Settings.from_env()
+    services = services or ServiceManager()
+    sender = sender or BatchSender(settings)
+    app = FastAPI(title="Card Authorization Control Panel", version="1.0")
+    write = [Depends(require_panel_header)]
+
+    @app.middleware("http")
+    async def loopback_hosts_only(request: Request, call_next):
+        # Refuses DNS-rebinding requests that reach the loopback under another name.
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+        if host not in ALLOWED_HOSTS and host != "testserver":
+            return JSONResponse({"detail": "Unknown host."}, status_code=400)
+        return await call_next(request)
+
+    @app.exception_handler(TargetNotAllowed)
+    async def target_not_allowed(request, error):
+        return JSONResponse({"detail": str(error)}, status_code=409)
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/overview")
+    def overview():
+        return {
+            "database": settings.database,
+            "allowed_database": ALLOWED_DATABASE,
+            "connection_id": settings.connection_id,
+            "landing_dir": str(settings.landing_dir),
+            "scenarios": list(SCENARIOS),
+            "links": [
+                {"label": "GitHub repository", "url": settings.github_url},
+                {"label": "Airflow", "url": "http://127.0.0.1:8080"},
+                {"label": "dbt docs and lineage", "url": "http://127.0.0.1:8081"},
+                {"label": "Mailpit test inbox", "url": "http://127.0.0.1:8025"},
+                {"label": "Ingestion API docs", "url": "http://127.0.0.1:8000/docs"},
+                {"label": "Tableau", "url": settings.tableau_url},
+            ],
+        }
+
+    @app.get("/api/services")
+    def service_status():
+        return services.status()
+
+    @app.post("/api/services/{key}/restart", dependencies=write)
+    def restart_service(key: str):
+        try:
+            services.restart(key)
+        except UnknownService:
+            raise HTTPException(status_code=404, detail=f"Unknown service {key!r}.") from None
+        except RuntimeError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from None
+        return {"restarting": key}
+
+    @app.post("/api/services/restart-all", dependencies=write)
+    def restart_all():
+        try:
+            services.restart_all()
+        except RuntimeError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from None
+        return {"restarting": "all"}
+
+    @app.get("/api/services/{key}/logs", response_class=PlainTextResponse)
+    def service_logs(key: str):
+        try:
+            return services.logs(key)
+        except UnknownService:
+            raise HTTPException(status_code=404, detail=f"Unknown service {key!r}.") from None
+
+    @app.post("/api/batches", dependencies=write)
+    def send_batch(request: BatchRequest):
+        try:
+            return sender.send(request.reference_date, request.scenario, request.replace)
+        except BatchRequestError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        except (URLError, OSError) as error:
+            raise HTTPException(
+                status_code=502, detail=f"The ingestion API did not answer: {error}"
+            ) from None
+
+    @app.get("/api/batches/recent")
+    def recent_view():
+        try:
+            return recent_reader(settings)
+        except TargetNotAllowed:
+            raise
+        except Exception as error:  # The database may simply be down.
+            raise HTTPException(
+                status_code=502, detail=f"Could not read the audit tables: {error}"
+            ) from None
+
+    @app.get("/api/rules")
+    def rule_view(on: date | None = None):
+        all_rules = rules.read_rules(settings.seeds_dir / "alert_rules.csv")
+        landed = rules.latest_landed_date(settings.landing_dir)
+        day = on or landed or date.today()
+        return {
+            "rules": all_rules,
+            "date": day.isoformat(),
+            "rule_in_effect": rules.rule_for(all_rules, day),
+            "latest_landed_date": landed.isoformat() if landed else None,
+        }
+
+    @app.post("/api/rules", dependencies=write)
+    def add_rule(request: RuleRequest):
+        settings.ensure_development_target()
+        try:
+            updated = rules.add_version(
+                settings.seeds_dir / "alert_rules.csv", request.threshold, request.effective_from,
+                not_before=rules.latest_landed_date(settings.landing_dir),
+            )
+        except rules.RuleChangeError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        return {"rules": updated}
+
+    return app
+
+
+app = create_app()

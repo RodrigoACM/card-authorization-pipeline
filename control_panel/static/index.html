@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Card Authorization Pipeline · Control panel</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --ink:#1d232b; --muted:#5f6b7a;
+          --line:#dde2e8; --ok:#1f8a4c; --warn:#b26a00; --bad:#c0392b; --accent:#2f5fd0; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14181d; --card:#1c2128; --ink:#e6e9ed; --muted:#9aa5b1; --line:#2c333c;
+            --ok:#3fbf73; --warn:#e0a03a; --bad:#e8675a; --accent:#7aa2ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background:var(--bg); color:var(--ink); }
+  header { padding:20px 28px 8px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:var(--muted); }
+  main { display:grid; gap:16px; padding:16px 28px 32px;
+         grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { margin:0 0 10px; font-size:15px; display:flex; justify-content:space-between; align-items:center; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  td.num { font-variant-numeric: tabular-nums; }
+  a { color:var(--accent); }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:var(--muted); }
+  .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.bad { background:var(--bad); }
+  button { font:inherit; padding:5px 12px; border-radius:6px; border:1px solid var(--line);
+           background:var(--card); color:var(--ink); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  form { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+  label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  label.inline { flex-direction:row; align-items:center; gap:6px; }
+  input, select { font:inherit; padding:5px 8px; border-radius:6px; border:1px solid var(--line);
+                  background:var(--bg); color:var(--ink); }
+  .note { color:var(--muted); font-size:12px; margin:8px 0 0; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:10px; border:1px solid var(--line); }
+  .result { margin-top:10px; white-space:pre-wrap; font:12px/1.4 ui-monospace, Consolas, monospace;
+            background:var(--bg); border-radius:6px; padding:8px; display:none; }
+  pre.logs { max-height:320px; overflow:auto; font:12px/1.35 ui-monospace, Consolas, monospace;
+             background:var(--bg); padding:8px; border-radius:6px; white-space:pre-wrap; }
+  ul.links { margin:0; padding-left:18px; columns:2; }
+  #batches td:first-child { white-space:nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Card Authorization Pipeline</h1>
+  <p>Local control panel · target database <span id="target" class="badge">…</span></p>
+</header>
+<main>
+  <section>
+    <h2>Portfolio links</h2>
+    <ul class="links" id="links"></ul>
+  </section>
+
+  <section>
+    <h2>Send a daily batch</h2>
+    <form id="batch-form">
+      <label>Reference date <input type="date" name="reference_date" required min="2026-01-01" max="2027-12-31"></label>
+      <label>Scenario <select name="scenario" id="scenarios"></select></label>
+      <label class="inline"><input type="checkbox" name="replace"> replace the landed file</label>
+      <button class="primary" type="submit">Generate and send</button>
+    </form>
+    <p class="note">Generator → ingestion API → landing → Airflow, on the development connection only.
+      Loading a day writes it to <code>autorizacoes_dev</code> through the DAG.
+      A different file for a day already landed is refused unless you replace it; the old file moves to <code>landing-replaced/</code>.</p>
+    <div class="result" id="batch-result"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Services <span><button id="refresh">Refresh</button> <button id="restart-all">Restart all</button></span></h2>
+    <table>
+      <thead><tr><th>Service</th><th>State</th><th>Port</th><th>Since</th><th>Restarts</th><th></th></tr></thead>
+      <tbody id="services"></tbody>
+    </table>
+    <pre class="logs" id="logs" hidden></pre>
+  </section>
+
+  <section>
+    <h2>Decline-rate rule</h2>
+    <p id="rule-now" class="note" style="margin-top:0"></p>
+    <table>
+      <thead><tr><th>Version</th><th>From</th><th>To</th><th>Threshold</th></tr></thead>
+      <tbody id="rules"></tbody>
+    </table>
+    <form id="rule-form" style="margin-top:12px">
+      <label>New threshold <input name="threshold" placeholder="0.55" required size="6"></label>
+      <label>Effective from <input type="date" name="effective_from" required></label>
+      <button type="submit">Add version</button>
+    </form>
+    <p class="note">Adds a version to <code>dbt/seeds/alert_rules.csv</code> and closes the open one; past versions never change.
+      It takes effect after <code>dbt seed</code> or the next build. Commit it through a pull request.</p>
+    <div class="result" id="rule-result"></div>
+  </section>
+
+  <section>
+    <h2>Latest batches <button id="refresh-batches">Refresh</button></h2>
+    <table>
+      <thead><tr><th>Date</th><th>Load</th><th>Quality</th><th>Decline rate</th><th>Rule / alert</th></tr></thead>
+      <tbody id="batches"></tbody>
+    </table>
+    <p class="note">Read-only query on <code>autorizacoes_dev</code> audit tables.</p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, options = {}) {
+  const init = { ...options, headers: { "X-Control-Panel": "1", ...(options.headers || {}) } };
+  if (init.body && typeof init.body !== "string") {
+    init.body = JSON.stringify(init.body);
+    init.headers["Content-Type"] = "application/json";
+  }
+  const response = await fetch(path, init);
+  const text = await response.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  if (!response.ok) throw new Error((data && data.detail) || text || response.statusText);
+  return data;
+}
+
+function show(id, value, isError = false) {
+  const el = $(id);
+  el.style.display = "block";
+  el.style.color = isError ? "var(--bad)" : "";
+  el.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
+
+async function loadOverview() {
+  const o = await api("/api/overview");
+  $("target").textContent = o.database + " · " + o.connection_id;
+  $("links").innerHTML = o.links.map((l) => l.url
+    ? `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`
+    : `<li>${esc(l.label)} <span class="note">(not set)</span></li>`).join("");
+  $("scenarios").innerHTML = o.scenarios.map((s) => `<option>${esc(s)}</option>`).join("");
+}
+
+function stateDot(s) {
+  if (s.active_state === "active" && s.listening) return "ok";
+  if (["activating", "reloading", "deactivating"].includes(s.active_state) || s.active_state === "active") return "warn";
+  return "bad";
+}
+
+async function loadServices() {
+  const rows = await api("/api/services");
+  $("services").innerHTML = rows.map((s) => `<tr>
+    <td>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label)}</a>` : esc(s.label)}<br><span class="note">${esc(s.unit)}</span></td>
+    <td><span class="dot ${stateDot(s)}"></span>${esc(s.active_state)} ${esc(s.sub_state)}${s.listening ? "" : " · port closed"}</td>
+    <td class="num">${s.port}</td>
+    <td>${esc(s.since || "")}</td>
+    <td class="num">${s.restarts}</td>
+    <td><button data-restart="${esc(s.key)}">Restart</button> <button data-logs="${esc(s.key)}">Logs</button></td>
+  </tr>`).join("");
+}
+
+$("services").addEventListener("click", async (event) => {
+  const restart = event.target.dataset.restart, logs = event.target.dataset.logs;
+  if (restart) {
+    event.target.disabled = true;
+    try { await api(`/api/services/${restart}/restart`, { method: "POST" }); }
+    catch (e) { alertInline(e); }
+    setTimeout(() => loadServices().catch(alertInline), 2500);
+  }
+  if (logs) {
+    const text = await api(`/api/services/${logs}/logs`).catch((e) => String(e));
+    $("logs").hidden = false; $("logs").textContent = text;
+  }
+});
+
+function alertInline(error) { $("logs").hidden = false; $("logs").textContent = String(error); }
+
+$("refresh").onclick = () => loadServices().catch(alertInline);
+$("restart-all").onclick = async () => {
+  if (!confirm("Restart every pipeline service, including this panel?")) return;
+  await api("/api/services/restart-all", { method: "POST" }).catch(alertInline);
+  setTimeout(() => location.reload(), 5000);
+};
+
+$("batch-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  const body = { reference_date: form.get("reference_date"), scenario: form.get("scenario"), replace: form.get("replace") === "on" };
+  if (body.replace && !confirm(`Move the landed file for ${body.reference_date} aside and reload the day in autorizacoes_dev?`)) return;
+  show("batch-result", "Sending…");
+  try { show("batch-result", await api("/api/batches", { method: "POST", body })); loadBatches(); }
+  catch (e) { show("batch-result", String(e.message || e), true); }
+};
+
+async function loadRules() {
+  const r = await api("/api/rules");
+  const now = r.rule_in_effect;
+  $("rule-now").textContent = now
+    ? `On ${r.date} the rule in effect is ${now.rule_version}: alert above ${Math.round(now.threshold * 100)}%.`
+    : `No rule in effect on ${r.date}.`;
+  $("rules").innerHTML = r.rules.map((x) => `<tr><td>${esc(x.rule_version)}</td><td>${esc(x.effective_from)}</td>
+    <td>${esc(x.effective_to || "open")}</td><td class="num">${Math.round(x.threshold * 1000) / 10}%</td></tr>`).join("");
+}
+
+$("rule-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  const body = { threshold: form.get("threshold"), effective_from: form.get("effective_from") };
+  if (!confirm(`Add a decline-rate version of ${body.threshold} from ${body.effective_from} to the dbt seed?`)) return;
+  try { await api("/api/rules", { method: "POST", body }); show("rule-result", "Saved. Run dbt seed or the next build to apply it, and commit it through a pull request."); loadRules(); }
+  catch (e) { show("rule-result", String(e.message || e), true); }
+};
+
+async function loadBatches() {
+  try {
+    const rows = await api("/api/batches/recent");
+    $("batches").innerHTML = rows.length ? rows.map((b) => `<tr>
+      <td>${esc(b.reference_date)}</td>
+      <td>${esc(b.load_status)}</td>
+      <td>${esc(b.quality_outcome || "")}${b.review_decision ? " · review " + esc(b.review_decision) : ""}${b.rejection_reasons && b.rejection_reasons.length ? "<br><span class='note'>" + esc(b.rejection_reasons.join(", ")) + "</span>" : ""}</td>
+      <td class="num">${b.decline_rate != null ? (b.decline_rate * 100).toFixed(1) + "%" : ""}</td>
+      <td>${esc(b.decline_rule_version || "")}${b.is_decline_alert ? " · <strong>alert</strong>" : ""}</td>
+    </tr>`).join("") : `<tr><td colspan="5" class="note">No loads yet.</td></tr>`;
+  } catch (e) {
+    $("batches").innerHTML = `<tr><td colspan="5" class="note">${esc(e.message || e)}</td></tr>`;
+  }
+}
+$("refresh-batches").onclick = loadBatches;
+
+loadOverview().catch(alertInline);
+loadServices().catch(alertInline);
+loadRules().catch(alertInline);
+loadBatches();
+setInterval(() => loadServices().catch(() => {}), 15000);
+</script>
+</body>
+</html>
