@@ -30,8 +30,19 @@ The configured `dags_folder` is `$AIRFLOW_HOME/dags`, so the link exposes this r
 
 ```bash
 export AUTH_LANDING_DIR=/mnt/c/Projetos/Pipeline/landing
+export AIRFLOW__CORE__LOAD_EXAMPLES=False   # hide Airflow's example and tutorial DAGs
 airflow standalone
 ```
+
+With `AIRFLOW__CORE__LOAD_EXAMPLES=False`, the UI lists only this project's DAGs. Example DAGs registered by an earlier start stay in the metadata database until they are deleted:
+
+```bash
+for dag in $(airflow dags list -o plain 2>/dev/null | awk 'NR>1 {print $1}' | grep -v '^authorization_'); do
+  airflow dags delete "$dag" -y
+done
+```
+
+This deletes only the run history of those example DAGs; the project's DAGs all start with `authorization_`.
 
 ## 2. Database connection (no database writes)
 
@@ -154,6 +165,7 @@ In the shell that starts Airflow, in addition to `AUTH_LANDING_DIR`:
 ```bash
 export AUTH_DBT_BIN="$HOME/.venvs/dbt/bin/dbt"
 export AUTH_SMTP_HOST=127.0.0.1 AUTH_SMTP_PORT=1025
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
 airflow standalone
 ```
 
