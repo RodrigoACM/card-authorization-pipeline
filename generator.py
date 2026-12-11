@@ -3,10 +3,10 @@
 from argparse import ArgumentParser
 from datetime import date, timedelta
 import json
-import os
 from pathlib import Path
 import random
-from tempfile import NamedTemporaryFile
+
+from landing import write_once
 
 
 CARD_BRANDS = ("Viva", "Blaster Card")
@@ -127,26 +127,9 @@ def generate_batch(day, seed=42, scenario="normal", holidays=()):
 
 
 def write_batch(batch, output):
-    output.mkdir(parents=True, exist_ok=True)
     path = output / f"{batch['batch_id']}.json"
-    content = json.dumps(batch, ensure_ascii=False, indent=2) + "\n"
-    output_file = NamedTemporaryFile(dir=output, delete=False)
-    temp_path = Path(output_file.name)
-    try:
-        with output_file:
-            output_file.write(content.encode("utf-8"))
-        # On Windows, rename refuses an existing destination. On Linux, link provides that guarantee.
-        if os.name == "nt":
-            temp_path.rename(path)
-        else:
-            os.link(temp_path, path)
-    except FileExistsError:
-        if path.read_text(encoding="utf-8") != content:
-            raise FileExistsError(
-                f"{path} already contains a different batch for this date. Use a different output directory."
-            ) from None
-    finally:
-        temp_path.unlink(missing_ok=True)
+    content = (json.dumps(batch, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    write_once(path, content)
     return path
 
 
