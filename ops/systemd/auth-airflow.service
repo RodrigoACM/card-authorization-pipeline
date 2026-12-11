@@ -1,0 +1,19 @@
+[Unit]
+Description=Airflow standalone (UI and API on 127.0.0.1:8080)
+After=auth-mailpit.service
+PartOf=card-authorization-pipeline.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+EnvironmentFile=%h/.config/card-authorization-pipeline/pipeline.env
+WorkingDirectory=@REPO_DIR@
+# standalone starts its components with the airflow command from this venv.
+Environment=PATH=%h/.venvs/airflow/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.venvs/airflow/bin/airflow standalone
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=card-authorization-pipeline.target

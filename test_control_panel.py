@@ -1,0 +1,277 @@
+from datetime import date, datetime
+import json
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from fastapi.testclient import TestClient
+
+from control_panel import rules
+from control_panel.app import create_app
+from control_panel.batches import BatchSender, render_batch
+from control_panel.config import REPOSITORY, Settings, TargetNotAllowed
+from control_panel.recent import build_query, recent_batches
+from control_panel.services import ServiceManager
+from generator import generate_batch, write_batch
+
+
+def make_settings(root: Path, **overrides) -> Settings:
+    environ = {
+        "AUTH_REPOSITORY_DIR": str(root),
+        "AUTH_LANDING_DIR": str(root / "landing"),
+    }
+    environ.update(overrides)
+    return Settings.from_env(environ)
+
+
+class FakeSystemctl:
+    def __init__(self, returncode=0):
+        self.calls = []
+        self.returncode = returncode
+
+    def __call__(self, args, **kwargs):
+        self.calls.append(args)
+        stdout = ""
+        if "show" in args:
+            stdout = ("ActiveState=active\nSubState=running\n"
+                      "ActiveEnterTimestamp=Fri 2026-12-11 17:00:00 -03\nNRestarts=2\nMainPID=42\n")
+        return subprocess.CompletedProcess(args, self.returncode, stdout, "boom")
+
+
+class RecordingPost:
+    def __init__(self, status=201):
+        self.calls = []
+        self.status = status
+
+    def __call__(self, url, content):
+        self.calls.append((url, content))
+        batch = json.loads(content)
+        return self.status, {"batch_id": batch["batch_id"], "status": "landed",
+                             "pipeline_trigger": "triggered"}
+
+
+class PanelTestCase(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        seeds = self.root / "dbt" / "seeds"
+        seeds.mkdir(parents=True)
+        for name in ("holidays.csv", "alert_rules.csv"):
+            shutil.copy(REPOSITORY / "dbt" / "seeds" / name, seeds / name)
+        (self.root / "landing").mkdir()
+        self.settings = make_settings(self.root)
+
+
+class SettingsTest(PanelTestCase):
+    def test_defaults_target_development(self):
+        self.settings.ensure_development_target()
+        self.assertEqual(self.settings.database, "autorizacoes_dev")
+
+    def test_production_database_or_connection_is_refused(self):
+        for overrides in ({"AUTH_DB_NAME": "autorizacoes_prod"},
+                          {"AUTH_PIPELINE_CONN_ID": "authorization_pipeline_prod"},
+                          {"AUTH_DB_NAME": "personalos"}):
+            with self.subTest(overrides=overrides), self.assertRaises(TargetNotAllowed):
+                make_settings(self.root, **overrides).ensure_development_target()
+
+
+class ServiceManagerTest(unittest.TestCase):
+    def test_status_reads_systemd_and_probes_the_port(self):
+        run = FakeSystemctl()
+        rows = ServiceManager(run=run, probe=lambda port: port == 8080).status()
+        airflow = next(row for row in rows if row["key"] == "airflow")
+        self.assertEqual((airflow["active_state"], airflow["restarts"], airflow["listening"]),
+                         ("active", 2, True))
+        self.assertFalse(next(r for r in rows if r["key"] == "mailpit")["listening"])
+        self.assertTrue(all(call[:3] == ["systemctl", "--user", "show"] for call in run.calls))
+
+    def test_restart_only_reaches_listed_units(self):
+        run = FakeSystemctl()
+        manager = ServiceManager(run=run, probe=lambda port: False)
+        manager.restart("mailpit")
+        self.assertEqual(run.calls[-1],
+                         ["systemctl", "--user", "restart", "--no-block", "auth-mailpit.service"])
+        with self.assertRaises(KeyError):
+            manager.restart("postgresql")
+
+    def test_systemctl_failure_is_reported(self):
+        manager = ServiceManager(run=FakeSystemctl(returncode=1), probe=lambda port: False)
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            manager.restart("airflow")
+        self.assertEqual(manager.status()[0]["active_state"], "unavailable")
+
+
+class BatchSenderTest(PanelTestCase):
+    def test_new_date_is_sent_with_the_holiday_profile(self):
+        post = RecordingPost()
+        result = BatchSender(self.settings, post=post).send(date(2026, 4, 3))
+        self.assertEqual((result["outcome"], result["http_status"]), ("sent", 201))
+        url, content = post.calls[0]
+        self.assertEqual(url, "http://127.0.0.1:8000/batches")
+        expected = write_batch(
+            generate_batch(date(2026, 4, 3), holidays={date(2026, 4, 3)}), self.root / "out"
+        ).read_bytes()
+        self.assertEqual(content, expected)
+
+    def test_identical_landed_file_is_replayed(self):
+        batch_id, content = render_batch(date(2026, 1, 5), "normal", set())
+        (self.root / "landing" / f"{batch_id}.json").write_bytes(content)
+        post = RecordingPost(status=200)
+        self.assertEqual(BatchSender(self.settings, post=post).send(date(2026, 1, 5))["outcome"],
+                         "sent")
+        self.assertEqual(len(post.calls), 1)
+
+    def test_different_landed_file_needs_replace(self):
+        landed = self.root / "landing" / "authorizations-2027-02-03.json"
+        landed.write_text("{}", encoding="utf-8")
+        post = RecordingPost()
+        sender = BatchSender(self.settings, post=post, now=lambda: datetime(2027, 2, 4, 9, 30))
+
+        result = sender.send(date(2027, 2, 3), "high_declines")
+        self.assertEqual(result["outcome"], "conflict")
+        self.assertEqual(post.calls, [])
+        self.assertTrue(landed.exists())
+
+        result = sender.send(date(2027, 2, 3), "high_declines", replace=True)
+        moved = self.root / "landing-replaced" / "authorizations-2027-02-03.20270204T093000.json"
+        self.assertEqual(result["replaced_file"], str(moved))
+        self.assertEqual(moved.read_text(encoding="utf-8"), "{}")
+        self.assertFalse(landed.exists())
+        self.assertEqual(len(post.calls), 1)
+
+    def test_refuses_production_and_bad_requests(self):
+        post = RecordingPost()
+        prod = make_settings(self.root, AUTH_DB_NAME="autorizacoes_prod")
+        with self.assertRaises(TargetNotAllowed):
+            BatchSender(prod, post=post).send(date(2026, 1, 5))
+        sender = BatchSender(self.settings, post=post)
+        with self.assertRaises(ValueError):
+            sender.send(date(2026, 1, 5), "drop_tables")
+        with self.assertRaises(ValueError):
+            sender.send(date(2030, 1, 1))
+        self.assertEqual(post.calls, [])
+
+
+class RulesTest(PanelTestCase):
+    def setUp(self):
+        super().setUp()
+        self.path = self.settings.seeds_dir / "alert_rules.csv"
+
+    def test_rule_for_date(self):
+        loaded = rules.read_rules(self.path)
+        self.assertEqual(rules.rule_for(loaded, date(2027, 1, 31))["rule_version"], "decline_rate_v1")
+        self.assertEqual(rules.rule_for(loaded, date(2027, 2, 1))["rule_version"], "decline_rate_v2")
+        self.assertIsNone(rules.rule_for(loaded, date(2025, 12, 31)))
+
+    def test_add_version_closes_the_open_one(self):
+        before = self.path.read_text(encoding="utf-8").splitlines()
+        rules.add_version(self.path, "0.55", date(2027, 3, 1), not_before=date(2027, 2, 10))
+        after = self.path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(after[:2], before[:2])
+        self.assertEqual(after[2], "decline_rate_v2,decline_rate,2027-02-01,2027-02-28,0.60,"
+                                   "Alert when the decline rate is above 60%.")
+        self.assertEqual(after[3], "decline_rate_v3,decline_rate,2027-03-01,,0.55,"
+                                   "Alert when the decline rate is above 55%.")
+
+    def test_add_version_refuses_past_or_invalid_changes(self):
+        original = self.path.read_bytes()
+        cases = [("1.2", date(2027, 3, 1), None), ("abc", date(2027, 3, 1), None),
+                 ("0.5", date(2027, 2, 1), None), ("0.5", date(2027, 2, 10), date(2027, 2, 10))]
+        for threshold, start, not_before in cases:
+            with self.subTest(threshold=threshold, start=start):
+                with self.assertRaises(rules.RuleChangeError):
+                    rules.add_version(self.path, threshold, start, not_before=not_before)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_latest_landed_date(self):
+        landing = self.root / "landing"
+        self.assertIsNone(rules.latest_landed_date(landing))
+        for name in ("authorizations-2026-12-31.json", "authorizations-2027-01-11.json", "notes.json"):
+            (landing / name).write_text("{}", encoding="utf-8")
+        self.assertEqual(rules.latest_landed_date(landing), date(2027, 1, 11))
+
+
+class RecentBatchesTest(unittest.TestCase):
+    def test_query_joins_only_existing_tables(self):
+        base = build_query(set())
+        self.assertNotIn("batch_publications", base)
+        full = build_query({"audit.batch_quality_results", "audit.batch_reviews",
+                            "audit.batch_publications"})
+        self.assertIn("audit.batch_publications", full)
+        self.assertIn("audit.batch_reviews", full)
+
+    def test_never_connects_outside_development(self):
+        with TemporaryDirectory() as root:
+            prod = make_settings(Path(root), AUTH_DB_NAME="autorizacoes_prod")
+            with self.assertRaises(TargetNotAllowed):
+                recent_batches(prod, connector=lambda settings: self.fail("connected"))
+
+
+class PanelAppTest(PanelTestCase):
+    def setUp(self):
+        super().setUp()
+        self.run = FakeSystemctl()
+        self.post = RecordingPost()
+        app = create_app(
+            self.settings,
+            services=ServiceManager(run=self.run, probe=lambda port: True),
+            sender=BatchSender(self.settings, post=self.post),
+            recent_reader=lambda settings: [{"batch_id": "authorizations-2026-12-31"}],
+        )
+        self.client = self.enterContext(TestClient(app))
+        self.headers = {"X-Control-Panel": "1"}
+
+    def test_pages_and_reads(self):
+        self.assertIn("Control panel", self.client.get("/").text)
+        self.assertEqual(self.client.get("/api/overview").json()["database"], "autorizacoes_dev")
+        self.assertEqual(len(self.client.get("/api/services").json()), 5)
+        self.assertEqual(self.client.get("/api/batches/recent").json()[0]["batch_id"],
+                         "authorizations-2026-12-31")
+        rule_view = self.client.get("/api/rules", params={"on": "2027-02-15"}).json()
+        self.assertEqual(rule_view["rule_in_effect"]["rule_version"], "decline_rate_v2")
+
+    def test_writes_need_the_panel_header(self):
+        response = self.client.post("/api/services/airflow/restart")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.run.calls, [])
+        response = self.client.post("/api/services/airflow/restart", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("auth-airflow.service", self.run.calls[-1])
+        self.assertEqual(
+            self.client.post("/api/services/nope/restart", headers=self.headers).status_code, 404
+        )
+
+    def test_unknown_host_is_refused(self):
+        response = self.client.get("/api/overview", headers={"Host": "evil.example:8090"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_send_batch_and_add_rule(self):
+        response = self.client.post("/api/batches", headers=self.headers,
+                                    json={"reference_date": "2027-01-12", "scenario": "low_volume"})
+        self.assertEqual(response.json()["outcome"], "sent")
+        self.assertEqual(len(self.post.calls), 1)
+        response = self.client.post("/api/rules", headers=self.headers,
+                                    json={"threshold": "0.55", "effective_from": "2027-03-01"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["rules"][-1]["rule_version"], "decline_rate_v3")
+        response = self.client.post("/api/batches", headers=self.headers,
+                                    json={"reference_date": "2027-01-12", "scenario": "bogus"})
+        self.assertEqual(response.status_code, 422)
+
+    def test_production_target_blocks_writes(self):
+        prod = make_settings(self.root, AUTH_PIPELINE_CONN_ID="authorization_pipeline_prod")
+        client = self.enterContext(TestClient(create_app(
+            prod, services=ServiceManager(run=self.run, probe=lambda port: True),
+            sender=BatchSender(prod, post=self.post))))
+        response = client.post("/api/batches", headers=self.headers,
+                               json={"reference_date": "2027-01-12"})
+        self.assertEqual(response.status_code, 409)
+        response = client.post("/api/rules", headers=self.headers,
+                               json={"threshold": "0.55", "effective_from": "2027-03-01"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.post.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

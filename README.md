@@ -57,6 +57,10 @@ After each Bronze load, the same DAG runs `dbt build` on the [`dbt/`](dbt) proje
 
 After a batch is accepted, the DAG's `publish_gold` task builds the Gold star schema and the reporting views that Tableau reads: an authorization fact, a daily fact, date, hour, brand, variant, and response dimensions, and views for the daily report: the last 10 days with a moving average, the month day by day against the previous year with a projection for the rest of the month, the day detail by brand and variant, the 72-hour curve, and the authorization summary (rank in the year, peak hour, month and year to date, year records). The decline-rate threshold is a versioned rule (70% until 2027-01-31, 60% from 2027-02-01) applied on each batch's reference date; a day above it is published with an alert email. See [Gold data model and decline-rate alert](docs/gold-data-model.md), with the entity-relationship diagram.
 
+## Run the local services and control panel
+
+In WSL, `bash ops/install.sh` installs Airflow, the ingestion API, dbt docs, Mailpit, and a local control panel as systemd user services that start with WSL and restart on failure. The panel, at http://127.0.0.1:8090, links the portfolio pieces, shows and restarts the services, sends a daily batch for any generator scenario, and versions the decline-rate threshold, always against `autorizacoes_dev`. It is a removable add-on. See [local services and control panel](docs/local-services.md).
+
 ## Project roadmap
 
 The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions. The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
@@ -66,4 +70,4 @@ The foundation includes the generator, local API, landing zone, the arrival trig
 
 ## Resumo em português
 
-Projeto de portfólio com autorizações de cartão fictícias, geradas sinteticamente, com ingestão incremental, testes de qualidade e rastreabilidade. Cada lote passa por Bronze (Python), Silver e Gold (dbt); lotes inválidos vão para quarentena e não são publicados, enquanto picos de negativas em dados válidos seguem publicados com alerta. O limiar de negativas é versionado por data de vigência (70% até 31/01/2027 e 60% a partir de 01/02/2027). A execução, o banco e o Tableau ficam locais. Este repositório reúne código, testes e documentação.
+Projeto de portfólio com autorizações de cartão fictícias, geradas sinteticamente, com ingestão incremental, testes de qualidade e rastreabilidade. Cada lote passa por Bronze (Python), Silver e Gold (dbt); lotes inválidos vão para quarentena e não são publicados, enquanto picos de negativas em dados válidos seguem publicados com alerta. O limiar de negativas é versionado por data de vigência (70% até 31/01/2027 e 60% a partir de 01/02/2027). A execução, o banco e o Tableau ficam locais; os serviços rodam no systemd do WSL e um painel local (porta 8090) mostra os links, reinicia os serviços e dispara lotes em `autorizacoes_dev`. Este repositório reúne código, testes e documentação.
