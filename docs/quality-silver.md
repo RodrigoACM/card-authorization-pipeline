@@ -4,10 +4,15 @@ This stage turns each Bronze batch into standardized Silver rows, runs the criti
 
 ```text
 authorization_batch_bronze (triggered per batch)
-  load_bronze ──► build_silver (dbt build) ──► evaluate_quality ──► ready_for_publication
-       │                 │                          │                    (Gold, next stage)
+  load_bronze ──► build_silver (dbt build) ──► evaluate_quality ──┬──────────────────────────────► ready_for_publication
+       │                 │                          │  accepted   │                                  (Gold, next stage)
+       │                 │                          │             │ pending_review                         ▲
+       │                 │                          │             └─► review_low_volume ──► record_review ─┘ approved
+       │                 │                          │                 (Airflow UI)          │
+       │                 │                          │                                       ├─► audit.batch_reviews
+       │                 │                          │                                       └─► "Rejected load" email when rejected
        │                 │                          ├─► audit.batch_quality_results
-       │                 │                          └─► "Rejected load" email when rejected
+       │                 │                          └─► "Rejected load" or "Pending review" email
        │                 └─► reference.*, silver.*  + critical tests
        └─► audit.batch_loads, bronze.authorization_records
 
@@ -25,6 +30,7 @@ The [business rules](business-rules.md) separate two kinds of problems:
 | Bronze does not reconcile with the manifest, or a record is invalid (for example an approved group with a zero amount) | `silver.batch_quality` | The whole batch goes to quarantine and is rejected. "Rejected load" email. |
 | A critical dbt test fails | `build_silver` | The run stops without retries, nothing is published. "Permanent failure" email. |
 | Transient error, such as a lost database connection | Any task | Retried three times with exponential backoff (1, 2, 4 minutes). "Permanent failure" email only after the last attempt. |
+| Low volume in an otherwise valid batch: at most 30% of the expected volume | `silver.volume_check` | Held as `pending_review` and not published until a reviewer approves it in the Airflow UI. "Pending review" email. See [low-volume review](#low-volume-review). |
 | Missing hours in an otherwise valid batch | `silver.batch_quality` and a dbt test with `warn` severity | Accepted and published. Reported as missing data, never as zero volume. |
 | Decline spike in valid data | `silver.daily_summary.decline_rate` | Never rejected. The threshold alert comes with the versioned rules in a later stage. |
 | D−1 missing, not loaded, rejected, or incomplete | `authorization_arrival_check` | Recorded and emailed. |
@@ -43,6 +49,7 @@ The project lives in [`dbt/`](../dbt). It reads `bronze.authorization_records` a
 | `silver.authorization_quarantine` | Table | Every record of the invalid batches, with its own reasons, or `batch_rejected` when the record itself is fine. |
 | `silver.batch_quality` | Table | One row per batch: declared and loaded totals, Silver and quarantined rows, hours present, missing hours, rejection reasons, and `quality_status` (`valid` or `invalid`). |
 | `silver.daily_summary` | Table | Daily totals, approval rate, decline rate, timeout rate, average ticket, and calendar attributes of the valid batches. |
+| `silver.volume_check` | Table | One row per valid batch: total volume, comparison group, number of comparable days, expected volume, volume ratio, and `is_low_volume`. |
 
 `decline_rate = declined / (approved + declined)`. Timeouts are reported separately in `timeout_rate`.
 
@@ -80,11 +87,35 @@ dbt refuses to run unless the target database is `autorizacoes_dev`, `autorizaco
 
 `sql/migrations/003_quality_and_arrival_audit.sql` creates the `silver` and `reference` schemas and two audit tables.
 
-**`audit.batch_quality_results`**: one row per quality decision, linked to the Bronze load. Columns: `load_id`, `batch_id`, `reference_date`, `outcome` (`accepted` or `rejected`), `quarantined_row_count`, `rejection_reasons`, `decline_rate`, `dag_id`, `dag_run_id`, `code_revision`, `checked_at`.
+**`audit.batch_quality_results`**: one row per quality decision, linked to the Bronze load. Columns: `load_id`, `batch_id`, `reference_date`, `outcome` (`accepted`, `rejected`, or `pending_review`), `quarantined_row_count`, `rejection_reasons`, `decline_rate`, `total_volume`, `expected_volume`, `volume_ratio`, `baseline_days`, `comparison_group`, `dag_id`, `dag_run_id`, `code_revision`, `checked_at`. The latest row of a batch decides whether it may be published. Migration 004 adds `pending_review` and the volume columns.
 
 Loads that predate this stage get their decision from `backfill_quality.py`, recorded with the DAG ID `quality_backfill` (runbook step Q6).
 
-**`audit.arrival_checks`**: one row per D−1 check. `outcome` is `complete`, `incomplete`, `rejected`, `not_loaded`, or `missing`, with a `detail` sentence.
+**`audit.arrival_checks`**: one row per D−1 check. `outcome` is `complete`, `incomplete`, `pending_review`, `rejected`, `not_loaded`, or `missing`, with a `detail` sentence.
+
+**`audit.batch_reviews`** (migration 004): one row per reviewer answer. Columns: `load_id`, `batch_id`, `reference_date`, `review_reason` (`low_volume`), `decision` (`approved` or `rejected`), `reviewer`, `reviewer_id`, `comment`, `responded_at`, `dag_id`, `dag_run_id`, `code_revision`, `recorded_at`.
+
+## Low-volume review
+
+A batch that reconciles with its manifest but carries far fewer authorizations than a comparable day is valid data, so it is never rejected automatically. It may also be a partial extract, so it is not published automatically either. A person decides.
+
+**Expected volume.** `silver.volume_check` compares each valid batch with the **median total volume of the most recent previous days in the same comparison group**, up to eight of them. The comparison group comes from `silver.calendar_days`: each weekday is its own group, and Sundays and holidays form one group, because holidays follow the Sunday profile. Choices behind it:
+
+- **Same comparison group**, because volume depends on the weekday: a Saturday is about 40% busier than a Monday, and a holiday looks like a Sunday. Comparing with the previous day would flag every Sunday.
+- **Median of up to eight days**, about two months of the same weekday. The median ignores one-off peaks, such as the Saturday before Mother's Day or Christmas Eve, so they do not raise the baseline of the weeks after them.
+- **Only publishable days count.** A day whose latest decision is `rejected` or `pending_review` is left out, so one low-volume day never lowers the baseline of the next one. A day approved by a reviewer counts again. Days loaded before quality decisions existed count as accepted.
+- **At least four comparable days**, or the check is skipped and the batch is accepted. This covers the start of the history, when there is nothing to compare with.
+- **Only earlier days**, so reprocessing an old batch compares it with the same history it had.
+
+A batch is held when `total_volume <= 0.30 × expected_volume`. The threshold and window are dbt variables in `dbt_project.yml`: `low_volume_max_ratio` (0.30), `volume_baseline_days` (8), and `volume_baseline_min_days` (4). The generator's `low_volume` scenario produces 28% of the expected volume, safely under the threshold.
+
+**Review flow.**
+
+1. `evaluate_quality` records `pending_review` with the reason `low_volume`, the volume, the expected volume, and the ratio, and sends a "Pending review" email with a link to the review page.
+2. `review_low_volume`, a human-in-the-loop task, waits in the Airflow UI with the state **Awaiting input**. Open the run, select the task, and use the **Required Action** tab, or the link in the email. The page shows the volumes and offers **Approve** and **Reject**, with an optional comment. The task waits as long as needed: it has no timeout and no retries.
+3. `record_review` writes the answer to `audit.batch_reviews` with the reviewer's name, and a final decision to `audit.batch_quality_results`: `accepted`, or `rejected` with the reason `low_volume_rejected_by_reviewer`. Approval continues to `ready_for_publication`. Rejection skips it and sends a "Rejected load" email.
+
+If a newer load of the same batch arrives while a review is waiting, the newer run decides, and an answer to the old review is not recorded (`record_review` is skipped). The review needs Airflow 3.1 or later and a running triggerer; `airflow standalone` starts one. Set `AUTH_AIRFLOW_UI_URL` when the UI is not at `http://localhost:8080`.
 
 ## Emails
 
@@ -122,7 +153,7 @@ To target another user, port, or database, set `AUTH_DB_USER`, `AUTH_DB_PORT`, o
 |---|---|---|
 | `test_notifications.py` | Everywhere | Email content, settings, and delivery through a fake SMTP client. |
 | `test_quality.py` (unit part) | Everywhere | dbt exit codes (1 is permanent, others retry), the dbt environment, and email content. |
-| `test_quality.py` (PostgreSQL part) | `TEST_DATABASE_URL` and dbt available, as in CI | One `dbt build` over six fictional batches: normal, Good Friday, zero amount, decline spike, a missing hour, and Bronze edited after the load. Checks quarantine, rejection reasons, the accepted decline spike, the missing-hour warning, stale loads, and all five arrival outcomes. |
-| `test_dag.py` | Where Airflow is installed | Task order, retries, the failure callback, and the 07:00 São Paulo schedule. |
+| `test_quality.py` (PostgreSQL part) | `TEST_DATABASE_URL` and dbt available, as in CI | One `dbt build` over thirteen fictional batches: normal, Good Friday, zero amount, decline spike, a missing hour, Bronze edited after the load, and a run of Mondays with two low-volume days. Checks quarantine, rejection reasons, the accepted decline spike, the missing-hour warning, stale loads, the arrival outcomes, the expected volume, approval and rejection by a reviewer, and that a rejected day leaves the baseline. |
+| `test_dag.py` | Where Airflow is installed | Task order, the review task and its branches, retries, the failure callback, and the 07:00 São Paulo schedule. |
 
 The PostgreSQL tests rebuild the `bronze`, `audit`, `silver`, and `reference` schemas of the test database, so never point `TEST_DATABASE_URL` at a database you keep.

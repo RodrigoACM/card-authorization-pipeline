@@ -20,6 +20,12 @@ vars:
   calendar_start: "2026-01-01"
   calendar_end: "2027-12-31"
   expected_format_version: 2
+  # Low-volume review: a valid batch with at most this share of the expected
+  # volume is held for a human decision. The expected volume is the median of
+  # up to volume_baseline_days previous days in the same comparison group.
+  low_volume_max_ratio: 0.30
+  volume_baseline_days: 8
+  volume_baseline_min_days: 4
 
 on-run-start:
   - "{{ assert_allowed_database() }}"

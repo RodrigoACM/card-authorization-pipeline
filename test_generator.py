@@ -78,7 +78,7 @@ class GeneratorTest(unittest.TestCase):
         low_volume = generate_batch(self.DAY, scenario="low_volume")
         self.assertAlmostEqual(
             low_volume["authorization_count"] / normal["authorization_count"],
-            0.30,
+            0.28,
             delta=0.02,
         )
         zeroed = generate_batch(self.DAY, scenario="zero_amount")

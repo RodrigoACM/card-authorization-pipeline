@@ -141,3 +141,22 @@ models:
           - expression_is_true:
               arguments:
                 expression: "decline_rate between 0 and 1"
+
+  - name: volume_check
+    description: >
+      Volume of each valid batch against the median of up to eight previous publishable days in the
+      same comparison group. A batch at or below low_volume_max_ratio is held for review. The check
+      is skipped while fewer than four comparable days exist.
+    columns:
+      - name: batch_id
+        data_tests: [unique, not_null]
+      - name: comparison_group
+        data_tests: [not_null]
+      - name: is_low_volume
+        description: Valid data held for a human decision. Never rejected automatically.
+        data_tests: [not_null]
+      - name: volume_ratio
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "volume_ratio is null or volume_ratio >= 0"
