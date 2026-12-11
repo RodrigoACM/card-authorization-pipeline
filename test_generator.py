@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from contract import AuthorizationBatch
 from generator import generate_batch, write_batch
 
 
@@ -62,11 +63,11 @@ class GeneratorTest(unittest.TestCase):
         self.assertNotEqual(batch, generate_batch(self.DAY, seed=6))
         rows = batch["records"]
         keys = {
-            (r["hour"], r["brand"], r["response_code"]) for r in rows
+            (r["hour"], r["brand"], r["card_variant"], r["response_code"]) for r in rows
         }
         self.assertEqual(len(rows), len(keys))
         self.assertEqual(len(rows), batch["row_count"])
-        self.assertLessEqual(len(rows), 336)
+        self.assertLessEqual(len(rows), 1344)
         self.assertEqual(sum(r["authorization_count"] for r in rows), batch["authorization_count"])
         self.assertEqual({r["hour"] for r in rows}, set(range(24)))
         approved = sum(r["authorization_count"] for r in rows if r["status"] == "approved")
@@ -82,16 +83,39 @@ class GeneratorTest(unittest.TestCase):
         )
         zeroed = generate_batch(self.DAY, scenario="zero_amount")
         self.assertEqual(zeroed["authorization_count"], normal["authorization_count"])
-        self.assertTrue(all(r["authorized_amount_cents"] == 0 for r in zeroed["records"]))
+        approved_rows = [r for r in zeroed["records"] if r["status"] == "approved"]
+        self.assertTrue(all(r["requested_amount_cents"] == 0 for r in approved_rows))
         spike = generate_batch(self.DAY, scenario="high_declines")
         self.assertEqual(spike["authorization_count"], normal["authorization_count"])
         declined = sum(r["authorization_count"] for r in spike["records"] if r["status"] == "declined")
         timeout = sum(r["authorization_count"] for r in spike["records"] if r["status"] == "timeout")
         self.assertGreater(declined / (spike["authorization_count"] - timeout), 0.70)
-        for record in spike["records"]:
-            self.assertEqual(
-                record["authorized_amount_cents"] > 0, record["status"] == "approved"
-            )
+        self.assertTrue(all(r["requested_amount_cents"] > 0 for r in spike["records"]))
+
+    def test_variants_have_scaled_tickets_and_declines_carry_value(self):
+        batch = generate_batch(self.DAY)
+        AuthorizationBatch.model_validate(batch)
+        records = batch["records"]
+
+        def ticket(rows):
+            return sum(r["requested_amount_cents"] for r in rows) / sum(
+                r["authorization_count"] for r in rows
+            ) / 100
+
+        approved = [r for r in records if r["status"] == "approved"]
+        self.assertAlmostEqual(ticket(approved), 182, delta=8)
+        tickets = [
+            ticket([r for r in approved if r["card_variant"] == variant])
+            for variant in ("International", "Gold", "Platinum", "Black/Infinite")
+        ]
+        self.assertEqual(tickets, sorted(tickets))
+        self.assertGreater(tickets[3], 2 * tickets[2])
+
+        declined = [r for r in records if r["status"] == "declined"]
+        self.assertTrue(all(r["requested_amount_cents"] > 0 for r in declined))
+        insufficient_funds = [r for r in declined if r["response_code"] == "51"]
+        self.assertGreater(max(r["max_requested_amount_cents"] for r in insufficient_funds), 1_000_000)
+        self.assertLess(max(r["max_requested_amount_cents"] for r in approved), 1_000_000)
 
     def test_retry_preserves_file_and_conflict_does_not_overwrite(self):
         with TemporaryDirectory() as directory:

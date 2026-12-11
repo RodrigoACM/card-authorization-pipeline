@@ -65,7 +65,7 @@ In WSL, `scripts/setup_dev_database.sh` asks for the PostgreSQL user and passwor
 | `code_revision` | Git revision of the pipeline code. |
 | `expected_sha256`, `content_sha256` | Hash announced by the trigger and hash of the file read. |
 | `declared_row_count`, `declared_authorization_count` | Manifest totals. |
-| `loaded_row_count`, `loaded_authorization_count`, `loaded_amount_cents` | Totals counted in Bronze after the insert. |
+| `loaded_row_count`, `loaded_authorization_count`, `loaded_requested_amount_cents` | Totals counted in Bronze after the insert. |
 | `error_message` | Failure reason. |
 | `started_at`, `finished_at` | Run timing. |
 
@@ -74,8 +74,9 @@ In WSL, `scripts/setup_dev_database.sh` asks for the PostgreSQL user and passwor
 | Column | Meaning |
 |---|---|
 | `batch_id`, `record_number` | Batch and one-based position in the file. |
-| `reference_date`, `hour`, `brand`, `response_code`, `status` | The declared grain and status. |
-| `authorization_count`, `authorized_amount_cents` | Aggregate count and BRL cents. |
+| `reference_date`, `hour`, `brand`, `card_variant`, `response_code`, `status` | The declared grain and status. `card_variant` is null for rows loaded from v1 files. |
+| `format_version` | Contract version of the landed file. |
+| `authorization_count`, `requested_amount_cents`, `max_requested_amount_cents` | Aggregate count, total requested amount, and largest single request, in BRL cents. |
 | `content_sha256` | Hash of the landed file. |
 | `load_id` | The audit row of the load that wrote the record. |
 | `loaded_at` | Insert time. |

@@ -6,6 +6,7 @@ dados-gerados/
 .env.*
 !.env.example
 landing/
+landing-archive/
 quarantine/
 *.hyper
 *.twb

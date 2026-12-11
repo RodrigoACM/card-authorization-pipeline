@@ -116,8 +116,17 @@ class BronzeLoadPostgresTest(unittest.TestCase):
             "loaded", self.digest, self.batch["row_count"],
             self.batch["authorization_count"], "test-revision", True,
         ))
-        amount = sum(row["authorized_amount_cents"] for row in self.batch["records"])
-        self.assertEqual(result.authorized_amount_cents, amount)
+        amount = sum(row["requested_amount_cents"] for row in self.batch["records"])
+        self.assertEqual(result.requested_amount_cents, amount)
+        variants = self.conn.execute(
+            """
+            SELECT count(DISTINCT card_variant), min(format_version), max(max_requested_amount_cents)
+            FROM bronze.authorization_records WHERE batch_id = %s
+            """,
+            (self.batch_id,),
+        ).fetchone()
+        self.assertEqual(variants[:2], (4, 2))
+        self.assertEqual(variants[2], max(r["max_requested_amount_cents"] for r in self.batch["records"]))
 
     def test_reprocessing_replaces_rows_without_duplicates(self):
         first = self.load("run-1", self.digest)
