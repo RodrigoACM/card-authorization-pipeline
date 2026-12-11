@@ -105,3 +105,64 @@ DROP SCHEMA bronze CASCADE;
 DROP SCHEMA audit CASCADE;
 DELETE FROM public.schema_migrations WHERE version = '001_bronze_and_audit';
 ```
+
+# Quality and Silver activation
+
+These steps add the Silver stage to the development environment. Steps Q1–Q3 write nothing to PostgreSQL. Steps Q4 and Q5 write to `autorizacoes_dev` only, and run only after the owner authorizes them.
+
+## Q1. dbt environment (no database writes)
+
+```bash
+python3 -m venv ~/.venvs/dbt
+~/.venvs/dbt/bin/pip install -r /mnt/c/Projetos/Pipeline/requirements-dbt.txt
+```
+
+## Q2. Test SMTP inbox (no database writes)
+
+Install [Mailpit](https://mailpit.axllent.org/docs/install/) in WSL and start it. SMTP listens on `127.0.0.1:1025` and the inbox opens at `http://127.0.0.1:8025`.
+
+## Q3. Airflow settings (no database writes)
+
+In the shell that starts Airflow, in addition to `AUTH_LANDING_DIR`:
+
+```bash
+export AUTH_DBT_BIN="$HOME/.venvs/dbt/bin/dbt"
+export AUTH_SMTP_HOST=127.0.0.1 AUTH_SMTP_PORT=1025
+airflow standalone
+```
+
+Check that `authorization_batch_bronze` shows four tasks and `authorization_arrival_check` appears, both without import errors. Pause `authorization_arrival_check` until step Q5 is verified.
+
+## Q4. Apply migration 003 (writes to `autorizacoes_dev`, needs authorization)
+
+```powershell
+& .\.venv\Scripts\python.exe migrate.py --database-url 'postgresql://<user>@127.0.0.1:5432/autorizacoes_dev' --expect-database autorizacoes_dev
+```
+
+Expected output: `Applied: 003_quality_and_arrival_audit`. It creates the `silver` and `reference` schemas and the tables `audit.batch_quality_results` and `audit.arrival_checks`. It changes no existing table.
+
+## Q5. First Silver build (writes to `autorizacoes_dev`, needs authorization)
+
+Run one manual build over the 2026 history already in Bronze, with the variables from [running dbt](quality-silver.md#running-dbt):
+
+```bash
+~/.venvs/dbt/bin/dbt build --project-dir /mnt/c/Projetos/Pipeline/dbt --profiles-dir /mnt/c/Projetos/Pipeline/dbt
+```
+
+| Check | Expected |
+|---|---|
+| dbt summary | `ERROR=0`. A `WARN` from `batch_quality_has_all_24_hours` lists batches with missing hours. |
+| `SELECT quality_status, count(*) FROM silver.batch_quality GROUP BY 1;` | 365 batches, all `valid`, unless a failure scenario was loaded on purpose. |
+| `SELECT count(*), sum(authorization_count) FROM silver.authorizations;` | Equal to Bronze for the valid batches. |
+| `SELECT reference_date, holiday_name, comparison_group FROM silver.calendar_days WHERE is_holiday AND calendar_year = 2026;` | Ten rows, including Good Friday on 2026-04-03. |
+| Trigger `authorization_batch_bronze` for one date in the UI | Four successful tasks and one `accepted` row in `audit.batch_quality_results`. |
+| Trigger `authorization_arrival_check` with `reference_date` 2026-12-31 | One `complete` row in `audit.arrival_checks` and no email. |
+
+### Rollback (development only)
+
+```sql
+DROP SCHEMA silver CASCADE;
+DROP SCHEMA reference CASCADE;
+DROP TABLE audit.arrival_checks, audit.batch_quality_results;
+DELETE FROM public.schema_migrations WHERE version = '003_quality_and_arrival_audit';
+```

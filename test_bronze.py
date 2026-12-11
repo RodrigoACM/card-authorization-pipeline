@@ -76,7 +76,10 @@ class BronzeLoadPostgresTest(unittest.TestCase):
         cls.conn.close()
 
     def setUp(self):
-        self.conn.execute("TRUNCATE bronze.authorization_records, audit.batch_loads")
+        self.conn.execute(
+            "TRUNCATE bronze.authorization_records, audit.batch_quality_results, "
+            "audit.arrival_checks, audit.batch_loads"
+        )
         self.landing_dir = Path(self.enterContext(TemporaryDirectory()))
         self.batch = generate_batch(date(2026, 1, 2))
         self.batch_id = self.batch["batch_id"]

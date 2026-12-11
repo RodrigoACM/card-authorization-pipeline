@@ -1,0 +1,54 @@
+name: card_authorizations
+version: "1.0.0"
+config-version: 2
+
+flags:
+  send_anonymous_usage_stats: false
+profile: card_authorizations
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages", "logs"]
+
+vars:
+  # dbt refuses to run against any other database. personalos belongs to
+  # another project and must never be a target.
+  allowed_databases: ["autorizacoes_dev", "autorizacoes_prod", "authorizations_ci"]
+  calendar_start: "2026-01-01"
+  calendar_end: "2027-12-31"
+  expected_format_version: 2
+
+on-run-start:
+  - "{{ assert_allowed_database() }}"
+
+seeds:
+  card_authorizations:
+    +schema: reference
+    response_codes:
+      +column_types:
+        response_code: text
+        response_description: text
+        expected_status: text
+    card_variants:
+      +column_types:
+        card_variant: text
+        card_variant_label: text
+        variant_rank: smallint
+    holidays:
+      +column_types:
+        holiday_date: date
+        holiday_name: text
+
+models:
+  card_authorizations:
+    silver:
+      +schema: silver
+      +materialized: table
+
+data_tests:
+  card_authorizations:
+    +severity: error
+    +tags: ["critical"]
