@@ -1,0 +1,8 @@
+response_code,response_description,expected_status
+00,Approved,approved
+03,Invalid merchant,declined
+05,Do not honor,declined
+51,Insufficient funds,declined
+55,Incorrect PIN,declined
+76,Invalid or closed account,declined
+91,Issuer unavailable,timeout

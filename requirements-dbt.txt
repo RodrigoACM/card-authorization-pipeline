@@ -1,0 +1,4 @@
+# dbt runs in its own virtual environment, separate from Airflow's, because
+# their dependencies conflict. Point AUTH_DBT_BIN at this environment's dbt.
+dbt-core==1.11.17
+dbt-postgres==1.11.0

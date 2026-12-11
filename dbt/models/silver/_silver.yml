@@ -1,0 +1,143 @@
+version: 2
+
+models:
+  - name: calendar_days
+    description: One row per day with holidays, business days, and the comparison group used for volume checks.
+    columns:
+      - name: calendar_date
+        data_tests: [unique, not_null]
+      - name: comparison_group
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [monday, tuesday, wednesday, thursday, friday, saturday, sunday_or_holiday]
+
+  - name: authorizations
+    description: >
+      Standardized authorization groups of valid batches, at the date x hour x brand x card variant
+      x response code grain, with response descriptions, amounts by status, and calendar attributes.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [reference_date, hour, brand, card_variant, response_code]
+      - unique_combination:
+          arguments:
+            columns: [batch_id, record_number]
+      - expression_is_true:
+          arguments:
+            expression: "status <> 'approved' or requested_amount_cents > 0"
+      - expression_is_true:
+          arguments:
+            expression: "max_requested_amount_cents <= requested_amount_cents"
+      - expression_is_true:
+          arguments:
+            expression: >-
+              authorized_amount_cents + declined_amount_cents + timeout_amount_cents
+              = requested_amount_cents
+    columns:
+      - name: batch_id
+        data_tests: [not_null]
+      - name: load_id
+        data_tests: [not_null]
+      - name: reference_date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('calendar_days')
+                field: calendar_date
+      - name: hour
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+                quote: false
+      - name: brand
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [Viva, Blaster Card]
+      - name: card_variant
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('card_variants')
+                field: card_variant
+      - name: response_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('response_codes')
+                field: response_code
+      - name: response_description
+        data_tests: [not_null]
+      - name: status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [approved, declined, timeout]
+      - name: authorization_count
+        data_tests:
+          - not_null
+          - expression_is_true:
+              arguments:
+                expression: "authorization_count > 0"
+      - name: requested_amount_cents
+        data_tests: [not_null]
+      - name: max_requested_amount_cents
+        data_tests: [not_null]
+      - name: is_business_day
+        data_tests: [not_null]
+
+  - name: authorization_quarantine
+    description: Every record of an invalid batch, with the reasons it was held back.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [batch_id, record_number]
+    columns:
+      - name: quarantine_reasons
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "cardinality(quarantine_reasons) > 0"
+
+  - name: batch_quality
+    description: Quality status of each batch in Bronze. Only a valid batch may be published.
+    columns:
+      - name: batch_id
+        data_tests: [unique, not_null]
+      - name: quality_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [valid, invalid]
+      - name: missing_hours
+        description: Hours with no record. Reported as missing data, never as zero volume.
+        data_tests:
+          - expression_is_true:
+              name: batch_quality_has_all_24_hours
+              arguments:
+                expression: "cardinality(missing_hours) = 0"
+              config:
+                severity: warn
+                tags: ["anomaly"]
+
+  - name: daily_summary
+    description: Daily totals, approval, decline, and timeout rates, and average ticket of valid batches.
+    columns:
+      - name: reference_date
+        data_tests: [unique, not_null]
+      - name: decline_rate
+        description: declined / (approved + declined). Timeouts do not enter the rate. Informational, never blocks a batch.
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "decline_rate between 0 and 1"
