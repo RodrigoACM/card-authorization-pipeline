@@ -9,7 +9,8 @@ OPTIONAL_TABLES = ("audit.batch_quality_results", "audit.batch_reviews", "audit.
 
 def build_query(available: set[str]) -> str:
     """Join only the audit tables the applied migrations have created."""
-    columns = ["l.batch_id", "l.reference_date", "l.status AS load_status", "l.finished_at"]
+    columns = ["l.batch_id", "l.reference_date", "l.status AS load_status", "l.finished_at",
+               "l.loaded_authorization_count"]
     joins = []
     if "audit.batch_quality_results" in available:
         columns += ["q.outcome AS quality_outcome", "q.rejection_reasons", "q.decline_rate"]
@@ -47,7 +48,7 @@ def connect(settings: Settings):
     )
 
 
-def recent_batches(settings: Settings, limit: int = 15, connector=connect,
+def recent_batches(settings: Settings, limit: int = 30, connector=connect,
                    expected_database: str = ALLOWED_DATABASE) -> list[dict]:
     if settings.database != expected_database:
         raise TargetNotAllowed(f"The panel only reads {expected_database}.")

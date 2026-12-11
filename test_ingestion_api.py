@@ -22,6 +22,15 @@ class RecordingNotifier:
         return self.status
 
 
+class DocsTest(unittest.TestCase):
+    def test_docs_use_the_pipeline_favicon(self):
+        with TemporaryDirectory() as directory, TestClient(create_app(Path(directory))) as client:
+            self.assertIn("/favicon.svg", client.get("/docs").text)
+            icon = client.get("/favicon.ico")
+            self.assertEqual(icon.headers["content-type"], "image/svg+xml")
+            self.assertIn("<svg", icon.text)
+
+
 class IngestionAPITest(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
