@@ -69,7 +69,18 @@ BLACK_FRIDAY_HOURLY_WEIGHTS = (
 # Black Friday weekend and Cyber Monday. The Saturday before Mother's Day
 # (1.70) stays the busiest day of the year.
 BLACK_FRIDAY_MULTIPLIERS = {0: 1.60, 1: 1.45, 2: 1.02, 3: 1.18}
-SCENARIOS = ("normal", "low_volume", "zero_amount", "high_declines")
+# Files with invalid records that still honor the contract: the API lands them,
+# and Silver quarantines the batch, so nothing is published for the day.
+RECORD_SCENARIOS = ("duplicate_key", "unknown_code", "status_mismatch")
+# Files that break the contract itself: the API refuses them with HTTP 422, and
+# a copy placed straight in the landing directory is refused by the Bronze load.
+CONTRACT_SCENARIOS = ("extra_column", "null_values", "wrong_type", "invalid_batch_key")
+SCENARIOS = (
+    ("normal", "low_volume", "zero_amount", "high_declines")
+    + RECORD_SCENARIOS + CONTRACT_SCENARIOS
+)
+# How many records each invalid-file scenario damages.
+DAMAGED_RECORDS = 3
 LOW_VOLUME_SHARE = 0.28
 
 
@@ -133,9 +144,50 @@ def request_amounts(rng, count, ticket, code, variant):
     return amount, largest
 
 
+def damage_batch(batch, scenario, rng):
+    """Break a valid batch the way the scenario describes. Returns a new dict."""
+    batch = json.loads(json.dumps(batch))
+    records = batch["records"]
+    picked = sorted(rng.sample(range(1, len(records)), DAMAGED_RECORDS))
+    if scenario == "duplicate_key":
+        # Three records take the key (hour x brand x variant x code) of the record
+        # before them. Counts and totals are untouched, so the file honors the contract.
+        for index in picked:
+            source = records[index - 1]
+            for field in ("hour", "brand", "card_variant", "response_code", "status"):
+                records[index][field] = source[field]
+    elif scenario == "unknown_code":
+        for index in picked:
+            records[index]["response_code"] = "99"
+            records[index]["status"] = "declined"
+    elif scenario == "status_mismatch":
+        approved = [i for i, r in enumerate(records) if r["response_code"] == "00"]
+        for index in rng.sample(approved, DAMAGED_RECORDS):
+            records[index]["status"] = "declined"
+    elif scenario == "extra_column":
+        for index in picked:
+            records[index]["merchant_id"] = f"M-{index:05d}"
+    elif scenario == "null_values":
+        for index in picked:
+            records[index]["brand"] = None
+            records[index]["requested_amount_cents"] = None
+    elif scenario == "wrong_type":
+        for index in picked:
+            records[index]["authorization_count"] = str(records[index]["authorization_count"])
+            records[index]["hour"] = f"{records[index]['hour']:02d}h"
+    elif scenario == "invalid_batch_key":
+        batch["batch_id"] = f"authorizations-{batch['reference_date'].replace('-', '')}"
+    else:
+        raise ValueError(f"Not an invalid-file scenario: {scenario}")
+    return batch
+
+
 def generate_batch(day, seed=42, scenario="normal", holidays=()):
     if scenario not in SCENARIOS:
         raise ValueError(f"Unknown scenario: {scenario}")
+    if scenario in RECORD_SCENARIOS + CONTRACT_SCENARIOS:
+        rng = random.Random(f"{seed}:{day.isoformat()}:{scenario}")
+        return damage_batch(generate_batch(day, seed, "normal", holidays), scenario, rng)
 
     rng = random.Random(f"{seed}:{day.isoformat()}")
     multiplier, hourly_weights = volume_profile(day, holidays)

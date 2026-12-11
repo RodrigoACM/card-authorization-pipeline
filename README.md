@@ -22,6 +22,13 @@ python generator.py --start 2026-01-02 --scenario low_volume --output generated-
 | `low_volume` | About 28% of the expected daily authorization count: valid data below the 30% threshold, held for manual review. |
 | `zero_amount` | Approved groups have a zero requested amount, giving the ingestion pipeline a data quality failure to catch. |
 | `high_declines` | A valid batch with a decline rate near 65%: published, and flagged with an alert only where the threshold in effect is 60% (from 2027-02-01). |
+| `duplicate_key` | Three records repeat another record's key (hour × brand × variant × response code). The file honors the contract, so it lands; Silver quarantines the batch and nothing is published. |
+| `unknown_code` | Three records use response code `99`, which is not in the reference table. Quarantined in Silver. |
+| `status_mismatch` | Three approved records (code `00`) are marked `declined`. Quarantined in Silver. |
+| `extra_column` | Three records carry an undeclared `merchant_id` field. The API refuses the file (HTTP 422); placed straight in the landing directory, the Bronze load refuses it and emails a rejected load. |
+| `null_values` | Three records have a null `brand` and a null `requested_amount_cents`. Refused like `extra_column`. |
+| `wrong_type` | Three records have `authorization_count` as text and `hour` as `"07h"`. Refused like `extra_column`. |
+| `invalid_batch_key` | The file declares `authorizations-YYYYMMDD` instead of the ID its reference date implies. Refused like `extra_column`. |
 
 Repeat `--holiday YYYY-MM-DD` to apply the Sunday profile to specified holidays.
 
