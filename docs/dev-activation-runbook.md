@@ -112,9 +112,14 @@ These steps add the Silver stage to the development environment. Steps Q1–Q3 w
 
 ## Q1. dbt environment (no database writes)
 
+dbt 1.11 does not run on Python 3.14, which recent Ubuntu releases ship. [uv](https://docs.astral.sh/uv/) creates the environment on Python 3.13 without touching the system Python:
+
 ```bash
-python3 -m venv ~/.venvs/dbt
-~/.venvs/dbt/bin/pip install -r /mnt/c/Projetos/Pipeline/requirements-dbt.txt
+curl -LsSf https://astral.sh/uv/install.sh | sh
+source ~/.local/bin/env
+uv venv --python 3.13 ~/.venvs/dbt
+uv pip install --python ~/.venvs/dbt/bin/python -r /mnt/c/Projetos/Pipeline/requirements-dbt.txt
+~/.venvs/dbt/bin/dbt --version
 ```
 
 ## Q2. Test SMTP inbox (no database writes)

@@ -98,11 +98,11 @@ An email that cannot be sent is logged and never hides the original failure or u
 
 ## Running dbt
 
-Airflow runs `dbt build` from the `build_silver` task with a PostgreSQL advisory lock, so concurrent batch runs never rebuild Silver at the same time. The connection comes from the same Airflow connection as Bronze. dbt needs its own virtual environment, because its dependencies conflict with Airflow's:
+Airflow runs `dbt build` from the `build_silver` task with a PostgreSQL advisory lock, so concurrent batch runs never rebuild Silver at the same time. The connection comes from the same Airflow connection as Bronze. dbt needs its own virtual environment, because its dependencies conflict with Airflow's. dbt 1.11 supports Python up to 3.13, so create it with [uv](https://docs.astral.sh/uv/) on Python 3.13:
 
 ```bash
-python3 -m venv ~/.venvs/dbt
-~/.venvs/dbt/bin/pip install -r requirements-dbt.txt
+uv venv --python 3.13 ~/.venvs/dbt
+uv pip install --python ~/.venvs/dbt/bin/python -r requirements-dbt.txt
 export AUTH_DBT_BIN="$HOME/.venvs/dbt/bin/dbt"   # in the shell that starts Airflow
 ```
 
