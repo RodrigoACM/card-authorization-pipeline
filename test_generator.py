@@ -42,7 +42,7 @@ class GeneratorTest(unittest.TestCase):
         self.assertAlmostEqual(holiday[13] / sum(holiday), sunday[13] / sum(sunday), delta=0.00001)
 
     def test_daily_and_hourly_records_occur_on_different_dates(self):
-        first_day = date(2025, 1, 1)
+        first_day = date(2026, 1, 1)
         daily_volumes = {}
         busiest_hour = (0, first_day, 0)
         for offset in range(365):
@@ -51,9 +51,9 @@ class GeneratorTest(unittest.TestCase):
             daily_volumes[day] = batch["authorization_count"]
             for hour, volume in enumerate(self.hourly_volumes(batch)):
                 busiest_hour = max(busiest_hour, (volume, day, hour))
-        self.assertEqual(max(daily_volumes, key=daily_volumes.get), date(2025, 5, 10))
-        self.assertEqual(busiest_hour[1:], (date(2025, 12, 24), 11))
-        christmas_eve = self.hourly_volumes(generate_batch(date(2025, 12, 24)))
+        self.assertEqual(max(daily_volumes, key=daily_volumes.get), date(2026, 5, 9))
+        self.assertEqual(busiest_hour[1:], (date(2026, 12, 24), 11))
+        christmas_eve = self.hourly_volumes(generate_batch(date(2026, 12, 24)))
         self.assertLess(christmas_eve[14], christmas_eve[13] / 2)
 
     def test_reproducible_batch_has_unique_keys_and_reconciled_totals(self):
