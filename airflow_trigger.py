@@ -90,12 +90,23 @@ class AirflowNotifier:
 
 
 def notifier_from_env() -> BatchNotifier:
+    """Build the notifier from the environment.
+
+    The password comes from ``AIRFLOW_API_PASSWORD`` or, so that it never has to
+    be typed or copied, from ``AIRFLOW_API_PASSWORD_FILE``: the JSON file in
+    which Airflow's simple auth manager stores generated passwords by user.
+    """
     base_url = os.getenv("AIRFLOW_API_URL")
     if not base_url:
         return DisabledNotifier()
+    username = os.environ["AIRFLOW_API_USERNAME"]
+    password = os.getenv("AIRFLOW_API_PASSWORD")
+    if password is None:
+        with open(os.environ["AIRFLOW_API_PASSWORD_FILE"], encoding="utf-8") as file:
+            password = json.load(file)[username]
     return AirflowNotifier(
         base_url=base_url,
-        username=os.environ["AIRFLOW_API_USERNAME"],
-        password=os.environ["AIRFLOW_API_PASSWORD"],
+        username=username,
+        password=password,
         dag_id=os.getenv("AIRFLOW_BATCH_DAG_ID", DEFAULT_DAG_ID),
     )
