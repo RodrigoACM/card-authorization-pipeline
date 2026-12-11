@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+dados-gerados/
+.env
+.env.*
+!.env.example
+landing/
+quarentena/
+*.hyper
+*.twb
+*.twbx
+bcb-discovery-evidence.json
