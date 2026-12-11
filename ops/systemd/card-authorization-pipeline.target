@@ -1,0 +1,6 @@
+[Unit]
+Description=Card authorization pipeline (local development services)
+Wants=auth-mailpit.service auth-airflow.service auth-ingestion-api.service auth-dbt-docs.service auth-control-panel.service
+
+[Install]
+WantedBy=default.target

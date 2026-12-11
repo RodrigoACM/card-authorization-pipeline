@@ -1,0 +1,15 @@
+[Unit]
+Description=Pipeline control panel (127.0.0.1:8090)
+PartOf=card-authorization-pipeline.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+EnvironmentFile=%h/.config/card-authorization-pipeline/pipeline.env
+WorkingDirectory=@REPO_DIR@
+ExecStart=%h/.venvs/pipeline-api/bin/python -m uvicorn control_panel.app:app --host 127.0.0.1 --port 8090
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=card-authorization-pipeline.target
