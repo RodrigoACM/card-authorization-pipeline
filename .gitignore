@@ -1,11 +1,12 @@
 __pycache__/
 .venv/
+generated-data/
 dados-gerados/
 .env
 .env.*
 !.env.example
 landing/
-quarentena/
+quarantine/
 *.hyper
 *.twb
 *.twbx

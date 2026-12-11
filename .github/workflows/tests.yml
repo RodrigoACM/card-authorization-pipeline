@@ -1,4 +1,4 @@
-name: Testes do gerador
+name: Generator tests
 
 on:
   pull_request:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   gerador:
-    name: Testes em ${{ matrix.os }} (Python ${{ matrix.python }})
+    name: Tests on ${{ matrix.os }} (Python ${{ matrix.python }})
     strategy:
       matrix:
         include:

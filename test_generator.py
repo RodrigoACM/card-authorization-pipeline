@@ -1,0 +1,109 @@
+from datetime import date, timedelta
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from generator import generate_batch, write_batch
+
+
+class GeneratorTest(unittest.TestCase):
+    DAY = date(2026, 1, 4)
+
+    @staticmethod
+    def hourly_volumes(batch):
+        volumes = [0] * 24
+        for record in batch["records"]:
+            volumes[record["hour"]] += record["authorization_count"]
+        return volumes
+
+    def test_typical_week_has_distinct_daily_profiles(self):
+        days = [self.DAY + timedelta(days=i) for i in range(7)]
+        batches = [generate_batch(day) for day in days]
+        volumes = [batch["authorization_count"] for batch in batches]
+        self.assertEqual(volumes, sorted(volumes))
+
+        monday = self.hourly_volumes(batches[1])
+        friday = self.hourly_volumes(batches[5])
+        saturday = self.hourly_volumes(batches[6])
+        sunday = self.hourly_volumes(batches[0])
+        self.assertGreater(monday[11], monday[12])
+        self.assertGreater(monday[15], monday[14])
+        self.assertGreater(monday[8], max(monday[:7]))
+        self.assertEqual(monday.index(max(monday)), 19)
+        self.assertAlmostEqual(
+            monday[19] / sum(monday), saturday[19] / sum(saturday), delta=0.00001
+        )
+        self.assertGreater(sum(friday[18:21]) / sum(friday), sum(monday[18:21]) / sum(monday))
+        self.assertEqual(sunday.index(max(sunday)), 13)
+        self.assertLess(sunday[16], sunday[8])
+
+        holiday = self.hourly_volumes(generate_batch(days[1], holidays={days[1]}))
+        self.assertAlmostEqual(holiday[13] / sum(holiday), sunday[13] / sum(sunday), delta=0.00001)
+
+    def test_daily_and_hourly_records_occur_on_different_dates(self):
+        first_day = date(2025, 1, 1)
+        daily_volumes = {}
+        busiest_hour = (0, first_day, 0)
+        for offset in range(365):
+            day = first_day + timedelta(days=offset)
+            batch = generate_batch(day)
+            daily_volumes[day] = batch["authorization_count"]
+            for hour, volume in enumerate(self.hourly_volumes(batch)):
+                busiest_hour = max(busiest_hour, (volume, day, hour))
+        self.assertEqual(max(daily_volumes, key=daily_volumes.get), date(2025, 5, 10))
+        self.assertEqual(busiest_hour[1:], (date(2025, 12, 24), 11))
+        christmas_eve = self.hourly_volumes(generate_batch(date(2025, 12, 24)))
+        self.assertLess(christmas_eve[14], christmas_eve[13] / 2)
+
+    def test_reproducible_batch_has_unique_keys_and_reconciled_totals(self):
+        batch = generate_batch(self.DAY, seed=5)
+        self.assertEqual(batch, generate_batch(self.DAY, seed=5))
+        self.assertNotEqual(batch, generate_batch(self.DAY, seed=6))
+        rows = batch["records"]
+        keys = {
+            (r["hour"], r["brand"], r["response_code"]) for r in rows
+        }
+        self.assertEqual(len(rows), len(keys))
+        self.assertEqual(len(rows), batch["row_count"])
+        self.assertLessEqual(len(rows), 336)
+        self.assertEqual(sum(r["authorization_count"] for r in rows), batch["authorization_count"])
+        self.assertEqual({r["hour"] for r in rows}, set(range(24)))
+        approved = sum(r["authorization_count"] for r in rows if r["status"] == "approved")
+        self.assertAlmostEqual(approved / batch["authorization_count"], 0.85, delta=0.01)
+
+    def test_scenarios_distinguish_invalid_data_from_operational_anomalies(self):
+        normal = generate_batch(self.DAY)
+        low_volume = generate_batch(self.DAY, scenario="low_volume")
+        self.assertAlmostEqual(
+            low_volume["authorization_count"] / normal["authorization_count"],
+            0.30,
+            delta=0.02,
+        )
+        zeroed = generate_batch(self.DAY, scenario="zero_amount")
+        self.assertEqual(zeroed["authorization_count"], normal["authorization_count"])
+        self.assertTrue(all(r["authorized_amount_cents"] == 0 for r in zeroed["records"]))
+        spike = generate_batch(self.DAY, scenario="high_declines")
+        self.assertEqual(spike["authorization_count"], normal["authorization_count"])
+        declined = sum(r["authorization_count"] for r in spike["records"] if r["status"] == "declined")
+        timeout = sum(r["authorization_count"] for r in spike["records"] if r["status"] == "timeout")
+        self.assertGreater(declined / (spike["authorization_count"] - timeout), 0.70)
+        for record in spike["records"]:
+            self.assertEqual(
+                record["authorized_amount_cents"] > 0, record["status"] == "approved"
+            )
+
+    def test_retry_preserves_file_and_conflict_does_not_overwrite(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            batch = generate_batch(self.DAY)
+            path = write_batch(batch, output)
+            self.assertEqual(path, write_batch(batch, output))
+            with self.assertRaises(FileExistsError):
+                write_batch(generate_batch(self.DAY, scenario="low_volume"), output)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), batch)
+            self.assertEqual(list(output.iterdir()), [path])
+
+
+if __name__ == "__main__":
+    unittest.main()

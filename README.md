@@ -1,24 +1,35 @@
-# Pipeline de autorizações de cartão
+# Card Authorization Pipeline
 
-Projeto local de engenharia de dados com autorizações fictícias. A granularidade é **dia × faixa horária × bandeira × código de resposta**. Cada registro representa uma contagem de autorizações e seu valor autorizado agregado.
+A local data engineering project for synthetic card authorizations. Each input row represents a count of authorizations and an aggregate authorized amount at the **date × hour × card brand × response code** grain. The portfolio demo will bring together Python, Airflow, PostgreSQL, dbt, and Tableau.
 
-## Executar o gerador
+## Run the generator
 
-Requer Python 3.12 ou 3.14. O gerador e os testes usam a biblioteca padrão.
+Use Python 3.12 or 3.14. The generator and tests use the standard library.
 
 ```shell
-python gerador.py --inicio 2026-01-02
+python generator.py --start 2026-01-02
 python -m unittest -v
 ```
 
-Para gerar outro dia ou o mesmo dia em um cenário de falha, use `--inicio` e, se necessário, outro `--destino`. Cada lote tem um ID estável por data e o gerador recusa sobrescrever um lote com conteúdo diferente.
+Use `--end` to generate an inclusive date range. The batch ID is stable for each date. To simulate a different payload for a date you already generated, use a separate output directory.
 
 ```shell
-python gerador.py --inicio 2026-01-02 --cenario volume_baixo --destino dados-gerados/volume-baixo
+python generator.py --start 2026-01-02 --scenario low_volume --output generated-data/low-volume
 ```
 
-Os cenários `valor_zerado` e `negadas_altas` simulam, respectivamente, uma carga inconsistente e uma anomalia operacional em dados válidos. O parâmetro `--feriado` aplica o perfil de domingo à data informada.
+| Scenario | Expected data behavior |
+|---|---|
+| `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour. |
+| `low_volume` | Approximately 30% of the expected daily authorization count. |
+| `zero_amount` | Approved groups have a zero authorized amount, giving the ingestion pipeline a data quality failure to catch. |
+| `high_declines` | A valid batch with an unusually high decline rate, giving the dashboard an operational anomaly to surface. |
 
-## Fluxo do projeto
+Repeat `--holiday YYYY-MM-DD` to apply the Sunday profile to specified holidays.
 
-A fundação cobre a geração e seus testes. A API, landing zone, Airflow, camadas no PostgreSQL, dbt e Tableau serão construídos na sequência descrita no [plano de implementação e promoção](docs/plano-de-implementacao.md).
+## Project roadmap
+
+The first pull request covers generation and its tests. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for the API, landing zone, Airflow, dbt, PostgreSQL models, lineage, and Tableau.
+
+## Resumo em português
+
+Projeto de portfólio com autorizações fictícias, ingestão incremental, testes de qualidade e rastreabilidade. A execução, o banco e o Tableau ficam locais. Este repositório reúne código, testes e documentação.
