@@ -1,6 +1,6 @@
 # Card Authorization Pipeline
 
-A local data engineering project for synthetic card authorizations. Each input row represents a count of authorizations and an aggregate authorized amount at the **date × hour × card brand × response code** grain. The portfolio demo will bring together Python, Airflow, PostgreSQL, dbt, and Tableau.
+A local data engineering project for synthetic (fictional, generated) card authorizations. Each input row represents a count of authorizations and an aggregate authorized amount at the **date × hour × card brand × card variant × response code** grain. The portfolio demo will bring together Python, Airflow, PostgreSQL, dbt, and Tableau.
 
 ## Run the generator
 
@@ -20,7 +20,7 @@ python generator.py --start 2026-01-02 --scenario low_volume --output generated-
 |---|---|
 | `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour. |
 | `low_volume` | Approximately 30% of the expected daily authorization count. |
-| `zero_amount` | Approved groups have a zero authorized amount, giving the ingestion pipeline a data quality failure to catch. |
+| `zero_amount` | Approved groups have a zero requested amount, giving the ingestion pipeline a data quality failure to catch. |
 | `high_declines` | A valid batch with an unusually high decline rate, giving the dashboard an operational anomaly to surface. |
 
 Repeat `--holiday YYYY-MM-DD` to apply the Sunday profile to specified holidays.
@@ -45,10 +45,17 @@ curl --header "Content-Type: application/json" \
 
 The API writes into `landing/` by default. Set `AUTH_LANDING_DIR` to use a different directory. See the [batch contract](docs/batch-contract.md) for the manifest and replay rules.
 
+## Trigger Airflow and load Bronze
+
+Set `AIRFLOW_API_URL`, `AIRFLOW_API_USERNAME`, and `AIRFLOW_API_PASSWORD` before starting the API, and each newly landed batch triggers the `authorization_batch_bronze` DAG. The DAG loads the file into `bronze.authorization_records` and records the attempt in `audit.batch_loads`. Create those tables with `migrate.py`, which only runs against the database named in `--expect-database`. See [batch arrival, Bronze, and audit](docs/airflow-bronze.md) for the settings, the tables, and the tests.
+
 ## Project roadmap
 
-The foundation includes the generator, local API, and landing zone. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
+The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions. The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
+
+
+The foundation includes the generator, local API, landing zone, the arrival trigger, and the Bronze load with its audit. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
 
 ## Resumo em português
 
-Projeto de portfólio com autorizações fictícias, ingestão incremental, testes de qualidade e rastreabilidade. A execução, o banco e o Tableau ficam locais. Este repositório reúne código, testes e documentação.
+Projeto de portfólio com autorizações de cartão fictícias, geradas sinteticamente, com ingestão incremental, testes de qualidade e rastreabilidade. A execução, o banco e o Tableau ficam locais. Este repositório reúne código, testes e documentação.

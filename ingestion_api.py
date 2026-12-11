@@ -1,49 +1,18 @@
-"""Local API that validates the batch envelope and lands the original JSON."""
+"""Local API that validates the batch envelope, lands the original JSON and
+notifies Airflow once the complete file is in place."""
 
-from datetime import date
 from hashlib import sha256
 import os
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from airflow_trigger import BatchNotifier, DisabledNotifier, TriggerStatus, notifier_from_env
+from contract import AuthorizationBatch
 from landing import write_once
-
-
-class AuthorizationRow(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-    hour: int = Field(ge=0, le=23)
-    brand: Literal["Viva", "Blaster Card"]
-    response_code: str = Field(pattern=r"^[0-9]{2}$")
-    status: Literal["approved", "declined", "timeout"]
-    authorization_count: int = Field(gt=0)
-    authorized_amount_cents: int = Field(ge=0)
-
-
-class AuthorizationBatch(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-    batch_id: str
-    reference_date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-    format_version: Annotated[int, Field(ge=1, le=1)]
-    row_count: int = Field(ge=1, le=336)
-    authorization_count: int = Field(gt=0)
-    records: list[AuthorizationRow] = Field(min_length=1, max_length=336)
-
-    @model_validator(mode="after")
-    def check_manifest(self) -> Self:
-        date.fromisoformat(self.reference_date)
-        if self.batch_id != f"authorizations-{self.reference_date}":
-            raise ValueError("batch_id must be authorizations-<reference_date>")
-        if self.row_count != len(self.records):
-            raise ValueError("row_count does not match records")
-        if self.authorization_count != sum(row.authorization_count for row in self.records):
-            raise ValueError("authorization_count does not match records")
-        return self
 
 
 class BatchReceipt(BaseModel):
@@ -53,10 +22,12 @@ class BatchReceipt(BaseModel):
     authorization_count: int
     content_sha256: str
     status: Literal["landed", "already_landed"]
+    pipeline_trigger: TriggerStatus
 
 
-def create_app(landing_dir: Path) -> FastAPI:
-    app = FastAPI(title="Card Authorization Ingestion", version="1.0")
+def create_app(landing_dir: Path, notifier: BatchNotifier | None = None) -> FastAPI:
+    notifier = notifier or DisabledNotifier()
+    app = FastAPI(title="Card Authorization Ingestion", version="1.1")
 
     @app.post(
         "/batches",
@@ -78,6 +49,13 @@ def create_app(landing_dir: Path) -> FastAPI:
                 status_code=409, detail="Batch ID already exists with different content."
             ) from None
 
+        digest = sha256(content).hexdigest()
+        # The file is complete and visible before Airflow hears about it. An
+        # identical replay notifies again, which recovers a missed trigger
+        # without starting a second run for the same content.
+        trigger = await run_in_threadpool(
+            notifier.notify, batch.batch_id, batch.reference_date, digest
+        )
         if not created:
             response.status_code = 200
         return BatchReceipt(
@@ -85,11 +63,12 @@ def create_app(landing_dir: Path) -> FastAPI:
             reference_date=batch.reference_date,
             row_count=batch.row_count,
             authorization_count=batch.authorization_count,
-            content_sha256=sha256(content).hexdigest(),
+            content_sha256=digest,
             status="landed" if created else "already_landed",
+            pipeline_trigger=trigger,
         )
 
     return app
 
 
-app = create_app(Path(os.getenv("AUTH_LANDING_DIR", "landing")))
+app = create_app(Path(os.getenv("AUTH_LANDING_DIR", "landing")), notifier_from_env())
