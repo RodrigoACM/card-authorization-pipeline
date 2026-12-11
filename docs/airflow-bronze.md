@@ -45,7 +45,7 @@ Reprocessing a batch replaces its rows and adds an audit row, so Bronze never ho
 | Airflow setting | Purpose |
 |---|---|
 | `AUTH_LANDING_DIR` | The landing directory as Airflow sees it. Defaults to `landing` in this repository, which is where the API writes when started from the repository root. |
-| `AUTH_PIPELINE_CONN_ID` | Airflow connection to the target database. Defaults to `authorization_pipeline_dev`. The connection's schema field holds the database name. |
+| `AUTH_PIPELINE_CONN_ID` | Airflow connection to the target database. Defaults to `authorization_pipeline_dev`. The schema field holds the database name. The `generic` type is enough, because the DAG connects with psycopg and needs no Postgres provider. |
 
 The Airflow environment also needs `psycopg[binary]`, and its DAGs folder must include this repository's `dags` directory. The DAG adds the repository root to `sys.path` to import `bronze` and `contract`.
 
