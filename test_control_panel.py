@@ -244,7 +244,10 @@ class PanelAppTest(PanelTestCase):
         self.headers = {"X-Control-Panel": "1"}
 
     def test_pages_and_reads(self):
-        self.assertIn("Control panel", self.client.get("/").text)
+        page = self.client.get("/")
+        self.assertIn("Control panel", page.text)
+        self.assertEqual(page.headers["cache-control"], "no-cache")
+        self.assertEqual(self.client.get("/api/services").headers["cache-control"], "no-store")
         self.assertEqual(self.client.get("/favicon.ico").headers["content-type"], "image/svg+xml")
         self.assertEqual(self.client.get("/api/overview").json()["database"], "autorizacoes_dev")
         self.assertEqual(len(self.client.get("/api/services").json()), 5)
