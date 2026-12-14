@@ -1,0 +1,75 @@
+version: 2
+
+# Pipeline-health views for Tableau. Their tests warn instead of failing, so
+# a problem in a monitoring view never blocks the publication of valid data.
+
+models:
+  - name: rpt_pipeline_days
+    description: >
+      Pipeline health by calendar day: latest load, quality decision, review, publication, and
+      arrival check, with pipeline_status (published, published_with_alert, pending_review,
+      awaiting_decision, accepted_not_published, loading, rejected, load_failed, missing, no_batch).
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "is_published = (pipeline_status in ('published', 'published_with_alert'))"
+          config:
+            severity: warn
+    columns:
+      - name: calendar_date
+        data_tests:
+          - unique:
+              config:
+                severity: warn
+          - not_null:
+              config:
+                severity: warn
+      - name: pipeline_status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [published, published_with_alert, pending_review, awaiting_decision,
+                         accepted_not_published, loading, rejected, load_failed, missing, no_batch]
+              config:
+                severity: warn
+      - name: status_group
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Published, Published with alert, Waiting, Blocked, No data]
+              config:
+                severity: warn
+
+  - name: rpt_pipeline_events
+    description: >
+      Event log of Bronze loads, quality decisions, reviews, Gold publications, and arrival checks,
+      with severity ok, warning, or error.
+    columns:
+      - name: event_id
+        data_tests:
+          - unique:
+              config:
+                severity: warn
+      - name: severity
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [ok, warning, error]
+              config:
+                severity: warn
+
+  - name: rpt_pipeline_quarantine
+    description: >
+      Quarantined records of the batches that are invalid in the current Silver build, by batch and
+      reason. Reasons overlap when a record has several; batch_quarantined_row_count is the total.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [batch_id, quarantine_reason]
+          config:
+            severity: warn
+      - expression_is_true:
+          arguments:
+            expression: "row_count <= batch_quarantined_row_count"
+          config:
+            severity: warn

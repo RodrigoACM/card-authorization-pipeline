@@ -13,3 +13,6 @@ quarantine/
 *.twb
 *.twbx
 bcb-discovery-evidence.json
+*.tds
+*.tdsx
+tableau/
