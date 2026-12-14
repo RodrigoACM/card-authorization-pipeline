@@ -348,6 +348,79 @@ class GoldPostgresTest(unittest.TestCase):
         self.assertEqual(rows[0][1], max(row[1] for row in rows))
         self.assertEqual([row[0] for row in rows if row[3]], [REFERENCE_DATE])
 
+    def test_pipeline_health_shows_where_each_day_stands(self):
+        status = dict(self.query("SELECT calendar_date, pipeline_status FROM gold.rpt_pipeline_days"))
+        self.assertEqual(min(status), date(2026, 2, 1))
+        self.assertEqual(max(status), REFERENCE_DATE)
+        self.assertEqual(status[date(2027, 2, 1)], "published")
+        self.assertEqual(status[REFERENCE_DATE], "published_with_alert")
+        self.assertEqual(status[date(2027, 2, 9)], "rejected")
+        self.assertEqual(status[self.undecided], "awaiting_decision")
+        self.assertEqual(status[date(2026, 3, 15)], "no_batch")
+        published = {row[0] for row in self.query("SELECT reference_date FROM gold.fct_daily_authorizations")}
+        self.assertEqual(
+            {day for day, value in status.items() if value.startswith("published")}, published
+        )
+        reasons, group = self.conn.execute(
+            "SELECT rejection_reasons, status_group FROM gold.rpt_pipeline_days WHERE calendar_date = %s",
+            (date(2027, 2, 9),),
+        ).fetchone()
+        self.assertTrue(reasons)
+        self.assertEqual(group, "Blocked")
+
+    def test_pipeline_events_and_quarantine_explain_the_rejected_day(self):
+        rejected = self.batches[date(2027, 2, 9)]["batch_id"]
+        events = self.query(
+            "SELECT event_type, outcome, severity FROM gold.rpt_pipeline_events WHERE batch_id = %s",
+            (rejected,),
+        )
+        self.assertIn(("bronze_load", "loaded", "ok"), events)
+        self.assertIn(("quality_decision", "rejected", "error"), events)
+        quarantine = self.query(
+            "SELECT quarantine_reason, row_count, batch_quarantined_row_count "
+            "FROM gold.rpt_pipeline_quarantine WHERE batch_id = %s",
+            (rejected,),
+        )
+        self.assertIn("approved_zero_amount", {row[0] for row in quarantine})
+        silver_rows = self.conn.execute(
+            "SELECT quarantined_row_count FROM silver.batch_quality WHERE batch_id = %s", (rejected,)
+        ).fetchone()[0]
+        self.assertTrue(all(row[2] == silver_rows and row[1] <= silver_rows for row in quarantine))
+        self.assertEqual(
+            self.query(
+                "SELECT DISTINCT batch_id FROM gold.rpt_pipeline_quarantine"
+            ),
+            [(rejected,)],
+        )
+
+    def test_tableau_reader_reads_gold_only(self):
+        import psycopg
+
+        def as_tableau(sql):
+            self.conn.execute("SET ROLE tableau_reader")
+            try:
+                return self.conn.execute(sql).fetchall()
+            finally:
+                self.conn.execute("RESET ROLE")
+
+        for view in ("rpt_report_context", "rpt_month_daily", "rpt_pipeline_days", "rpt_pipeline_events"):
+            self.assertTrue(as_tableau(f"SELECT count(*) FROM gold.{view}")[0][0] > 0, view)
+        for table in ("silver.authorizations", "audit.batch_loads", "bronze.authorization_records",
+                      "reference.alert_rules"):
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege, msg=table):
+                as_tableau(f"SELECT 1 FROM {table} LIMIT 1")
+        with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+            as_tableau("DELETE FROM gold.fct_daily_authorizations")
+        settings = dict(self.query(
+            "SELECT lower(split_part(setting, '=', 1)), split_part(setting, '=', 2) "
+            "FROM pg_db_role_setting AS s JOIN pg_roles AS r ON r.oid = s.setrole, "
+            "unnest(s.setconfig) AS setting "
+            "WHERE r.rolname = 'tableau_reader' AND s.setdatabase = "
+            "(SELECT oid FROM pg_database WHERE datname = current_database())"
+        ))
+        self.assertEqual(settings["default_transaction_read_only"], "on")
+        self.assertEqual(settings["timezone"], "America/Sao_Paulo")
+
     def test_publication_is_audited_and_the_alert_is_emailed_once(self):
         from publication import NotPublished, read_publication, record_publication
 

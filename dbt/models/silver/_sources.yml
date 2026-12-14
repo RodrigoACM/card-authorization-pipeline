@@ -11,3 +11,9 @@ sources:
       - name: batch_loads
       - name: batch_quality_results
         description: Quality decisions recorded by Airflow. The latest one per batch decides publication.
+      - name: batch_reviews
+        description: Human decisions on batches held for review, taken in the Airflow UI.
+      - name: batch_publications
+        description: One row per Gold publication, with the decline-rate rule applied and the alert email status.
+      - name: arrival_checks
+        description: Daily 07:00 check that the previous day's batch arrived and was processed.
