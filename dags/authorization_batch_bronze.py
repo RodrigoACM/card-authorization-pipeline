@@ -28,6 +28,10 @@ batch ID and the SHA-256 of the landed bytes.
    date, and audits the publication in ``audit.batch_publications``. A decline
    rate above the threshold is published with an "Operational anomaly
    published" email; it never blocks publication.
+8. ``refresh_tableau_extract`` rebuilds the Tableau extract (one Hyper file
+   with the report and pipeline-health views) at the end of every run,
+   published or not, so the dashboards show rejected and pending days too.
+   Tableau never connects to PostgreSQL.
 
 Every task retries transient errors three times with exponential backoff.
 After the last attempt fails, an email goes to the local test SMTP inbox.
@@ -38,6 +42,8 @@ Runtime settings on the Airflow side:
 - ``AUTH_PIPELINE_CONN_ID``: Airflow connection to the target PostgreSQL
   database, ``authorization_pipeline_dev`` by default.
 - ``AUTH_DBT_BIN``: the dbt executable, when it is not on the PATH.
+- ``AUTH_TABLEAU_EXTRACT``: the Hyper file Tableau opens,
+  ``tableau/data/card_authorizations.hyper`` in the repository by default.
 - ``AUTH_SMTP_HOST``, ``AUTH_SMTP_PORT``, ``AUTH_ALERT_TO``: the test SMTP server.
 - ``AUTH_AIRFLOW_UI_URL``: base URL of the Airflow UI for the review link in
   the email, ``http://localhost:8080`` by default.
@@ -310,6 +316,16 @@ def authorization_batch_bronze():
             "alert_status": alert_status,
         }
 
+    @task(trigger_rule="all_done", execution_timeout=timedelta(minutes=10))
+    def refresh_tableau_extract() -> dict:
+        from tableau_extract import build_extract, default_output
+
+        output = default_output()
+        with connect() as conn:
+            counts = build_extract(conn, output)
+        print(f"Tableau extract written to {output}: {counts}")
+        return counts
+
     load = load_bronze()
     silver = build_silver(load)
     decision = evaluate_quality(silver)
@@ -317,7 +333,7 @@ def authorization_batch_bronze():
     reviewed = record_review(silver)
     decision >> [review_low_volume, publication]
     review_low_volume >> reviewed >> publication
-    publish_gold(publication)
+    publish_gold(publication) >> refresh_tableau_extract()
 
 
 authorization_batch_bronze_dag = authorization_batch_bronze()

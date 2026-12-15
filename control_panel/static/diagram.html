@@ -263,7 +263,7 @@
     <div class="card step o"><h3><span class="n">6</span>Quality gate</h3><p>Decides the batch's fate: <b class="blue">accepted</b>, <b class="orange">pending review</b> (volume ≤ 30% of a comparable day) or <b style="color:var(--bad)">rejected</b>. The decision is audited.</p><div class="where">audit.batch_quality_results</div></div>
     <div class="card step o"><h3><span class="n">7</span>Human review</h3><p>Low volume may be real or a partial extract, so a person approves or rejects it in the Airflow UI. Only an approved batch moves on.</p><div class="where">HITLOperator · audit.batch_reviews</div></div>
     <div class="card step"><h3><span class="n">8</span>Gold publication</h3><p>dbt builds the star schema and the report views from accepted batches only. The decline rate is compared with the rule in effect on that date (70%, then 60% from Feb 2027).</p><div class="where">dbt build --select tag:gold · audit.batch_publications</div></div>
-    <div class="card step"><h3><span class="n">9</span>Tableau</h3><p>Reads the <code>gold</code> schema with a read-only login: the Daily Authorizations report and the Pipeline Health dashboard.</p><div class="where">tableau_reader · gold.rpt_*</div></div>
+    <div class="card step"><h3><span class="n">9</span>Tableau</h3><p>Opens a Hyper extract that the pipeline rebuilds from the <code>gold</code> views after every run: the Daily Authorizations report and the Pipeline Health dashboard.</p><div class="where">tableau/data/card_authorizations.hyper</div></div>
   </div>
 </section>
 
@@ -481,7 +481,7 @@ const flowNodes = [
   { id: "gate", num: 6, x: 1320, y: 300, w: 250, h: 118, kind: "action", title: "Quality gate", tech: "evaluate_quality", lines: ["accepted · pending_review", "· rejected  (audited)"] },
   { id: "review", num: 7, x: 1000, y: 470, w: 270, h: 118, kind: "human", title: "Human review", tech: "Airflow UI · HITL", lines: ["Low volume: a person", "approves or rejects"] },
   { id: "gold", num: 8, x: 650, y: 300, w: 290, h: 118, kind: "data", title: "Gold publication (dbt)", tech: "gold · tag:gold", lines: ["Star schema + report views", "Decline rate vs rule in effect"] },
-  { id: "tableau", num: 9, x: 30, y: 300, w: 270, h: 118, kind: "report", title: "Tableau", tech: "tableau_reader (read-only)", lines: ["Daily Authorizations", "Pipeline Health"] },
+  { id: "tableau", num: 9, x: 30, y: 300, w: 270, h: 118, kind: "report", title: "Tableau", tech: "Hyper extract, refreshed by the DAG", lines: ["Daily Authorizations", "Pipeline Health"] },
   { id: "rejected", x: 1340, y: 500, w: 230, h: 90, kind: "alert", title: "Not published", tech: "rejected", lines: ["Previous day stays live"] },
   { id: "mail", x: 340, y: 470, w: 250, h: 118, kind: "mail", title: "Test inbox", tech: "Mailpit · :8025", lines: ["Rejected · Pending review", "Anomaly · Permanent failure"] },
 ];
@@ -519,7 +519,7 @@ const STORY = [
   { nodes: ["gate", "review", "mail"], edges: ["e-gate-review", "e-review-mail"], text: "<b>7 · Low volume?</b> It might be real or a partial extract, so a person decides in the Airflow UI. A “Pending review” email links straight to the decision." },
   { nodes: ["gate", "review", "gold"], edges: ["e-gate-gold", "e-review-gold"], text: "<b>8 · Gold publication.</b> Accepted (or approved) batches only. dbt rebuilds the star schema and report views and compares the decline rate with the rule in effect on that date." },
   { nodes: ["gold", "mail"], edges: ["e-gold-mail"], text: "<b>Decline spike?</b> Valid data is still published, with “Possible authorization issue” in the report title and an “Operational anomaly published” email." },
-  { nodes: ["gold", "tableau"], edges: ["e-gold-tableau"], text: "<b>9 · Tableau.</b> Reads the gold schema through a read-only login: the Daily Authorizations report and the Pipeline Health dashboard." },
+  { nodes: ["gold", "tableau"], edges: ["e-gold-tableau"], text: "<b>9 · Tableau.</b> Opens a Hyper extract that the DAG rebuilds from the gold views at the end of every run: the Daily Authorizations report and the Pipeline Health dashboard." },
 ];
 let storyIndex = -1, storyTimer = null;
 function showStory(i) {
@@ -579,6 +579,7 @@ drawEdges(dagSvg, [
   { kind: "action", d: "M1250,250 C1250,225 1250,215 1250,212" },
   { kind: "data", d: "M1358,150 L1386,150" },
   { kind: "alert", d: "M948,182 C990,200 1000,230 1000,232", label: "rejected → stop", lx: 1012, ly: 232, anchor: "start" },
+  { kind: "data", d: "M1485,206 L1485,244", label: "every run", lx: 1492, ly: 230, anchor: "start" },
 ]);
 drawNodes(dagSvg, [
   { id: "t0", x: 30, y: 94, w: 166, h: 112, kind: "action", title: "API trigger", tech: "REST /dagRuns", lines: ["batch_id + hash"] },
@@ -589,6 +590,7 @@ drawNodes(dagSvg, [
   { id: "t5", x: 1144, y: 250, w: 214, h: 92, kind: "action", title: "record_review", tech: "short circuit", lines: ["→ audit.batch_reviews"] },
   { id: "t6", x: 1138, y: 94, w: 220, h: 112, kind: "action", title: "ready_for_publication", tech: "gate", lines: ["only accepted loads", "reach this task"] },
   { id: "t7", x: 1392, y: 94, w: 186, h: 112, kind: "data", title: "publish_gold", tech: "dbt build tag:gold", lines: ["→ gold · alert email", "→ batch_publications"] },
+  { id: "t8", x: 1392, y: 250, w: 186, h: 92, kind: "data", title: "Tableau extract", tech: "Hyper API", lines: ["refresh_tableau_extract", "→ tableau/data/*.hyper"] },
   { id: "a1", x: 30, y: 400, w: 1548, h: 50, kind: "data", title: "check_previous_day", tech: "", lines: [] },
 ]);
 text(dagSvg, 250, 431, "Did yesterday's batch arrive, load and publish? → audit.arrival_checks  ·  complete · incomplete · pending_review · rejected · not_loaded · missing  ·  email when something is wrong", "line");

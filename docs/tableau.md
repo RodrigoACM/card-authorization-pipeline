@@ -1,6 +1,6 @@
 # Tableau dashboards
 
-Two Tableau Desktop dashboards read the `gold` schema of `autorizacoes_dev` through a read-only login:
+Two Tableau Desktop dashboards read the `gold` schema of `autorizacoes_dev` through a **Hyper extract** that the pipeline rebuilds at the end of every batch run. Tableau never connects to PostgreSQL:
 
 - **Daily Authorizations** follows the daily report ("Diário"): the authorization summary, the last 10 days with the moving average, the month day by day against the same month last year with the dashed projection, the day detail by brand and variant, and the 72-hour curve.
 - **Pipeline Health** shows where each day stands in the pipeline: batches, quarantine, reviews, and publications, with the decline-rate alerts.
@@ -11,7 +11,7 @@ All data is fictional. The workbook (`.twb`, `.twbx`), extracts (`.hyper`), and 
 
 1. [Read-only login](#read-only-login)
 2. [Activation in autorizacoes_dev](#activation-in-autorizacoes_dev) (owner, with authorization)
-3. [Connecting Tableau Desktop](#connecting-tableau-desktop)
+3. [The Hyper extract](#the-hyper-extract)
 4. [Data sources and fields](#data-sources-and-fields)
 5. [Calculated fields](#calculated-fields)
 6. [Daily Authorizations dashboard](#daily-authorizations-dashboard)
@@ -103,25 +103,23 @@ sudo systemctl reload postgresql
 psql -P pager=off -h 127.0.0.1 -U tableau_reader -d personalos -c "SELECT 1"   # expected: rejected by pg_hba.conf
 ```
 
-## Connecting Tableau Desktop
+## The Hyper extract
 
-1. Tableau Desktop on Windows reaches PostgreSQL in WSL at `127.0.0.1` (WSL uses mirrored networking).
-2. **Connect → To a Server → PostgreSQL.** If Tableau asks for a driver, install the PostgreSQL JDBC driver from Tableau's driver download page, as it instructs, and restart Tableau.
-3. Fill in:
+Tableau reads one file, `C:\Projetos\Pipeline\tableau\data\card_authorizations.hyper` (`tableau/data/` in the repository, ignored by Git), instead of a live connection. No database password goes into Tableau, and opening a dashboard opens no connection to PostgreSQL.
 
-   | Field | Value |
-   |---|---|
-   | Server | `127.0.0.1` |
-   | Port | `5432` |
-   | Database | `autorizacoes_dev` |
-   | Authentication | Username and Password |
-   | Username | `tableau_reader` |
-   | Password | the one set in step D |
-   | Require SSL | off (local only) |
+| What | How |
+|---|---|
+| Content | Schema `Extract`: `rpt_daily_report`, `rpt_daily_report_hours`, `rpt_pipeline_days`, `rpt_pipeline_events`, `rpt_pipeline_quarantine`, copied as they are from `gold`. Columns of a related table that repeat a name of its data source get a prefix (`event_batch_id`, `quarantine_reference_date`, ...). |
+| Built by | `tableau_extract.py` (Tableau Hyper API), with the pipeline's own connection. It writes a temporary file and moves it over the old one, so a failed build never leaves a half-written extract. |
+| Refreshed | Automatically by the batch DAG's last task, `refresh_tableau_extract`, after every run (published, rejected, or waiting for review), and by hand with `bash ops/tableau-extract.sh`. |
+| Seen in Tableau | Reopen the workbook, or **Data → Refresh** with it open. |
+| Location | `AUTH_TABLEAU_EXTRACT` overrides the default path. |
 
-4. Use a **Live** connection. Every `rpt_` view is anchored on the latest published day, so a live connection shows a new publication on refresh (F5) without an extract. An extract also works, but then it has to be refreshed after each batch.
-5. Do not save the password in the workbook. Tableau asks for it when the workbook opens.
-6. Save the workbook as `C:\Projetos\Pipeline\tableau\card-authorizations.twb`. The folder is local only: `.twb`, `.twbx`, `.hyper`, and `.tds` files are ignored by Git.
+On Windows an extract that Tableau holds open cannot be replaced: if `refresh_tableau_extract` fails with a permission error, close the workbook and clear the task in Airflow (or run the script).
+
+`ops/install.sh` installs `tableauhyperapi` into the Airflow environment; `ops/tableau-extract.sh` installs it too when it is missing.
+
+The read-only login above is no longer needed by the dashboards. It stays for ad-hoc checks from other tools.
 
 ## Data sources and fields
 

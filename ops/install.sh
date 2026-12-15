@@ -34,6 +34,8 @@ if [[ ! -x "$HOME/.venvs/pipeline-api/bin/python" ]]; then
   python3 -m venv "$HOME/.venvs/pipeline-api"
 fi
 "$HOME/.venvs/pipeline-api/bin/python" -m pip install --quiet -r "$REPO_DIR/requirements.txt"
+# The batch DAG rebuilds the Tableau extract, so Airflow needs the Hyper API.
+"$HOME/.venvs/airflow/bin/python" -m pip install --quiet "$(grep -E '^tableauhyperapi==' "$REPO_DIR/requirements.txt")"
 
 # 3. Shared environment file, created once.
 mkdir -p "$CONFIG_DIR" "$UNIT_DIR"
