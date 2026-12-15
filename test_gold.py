@@ -269,9 +269,34 @@ class GoldPostgresTest(unittest.TestCase):
         projected = month_to_date + sum(row[9] for day, row in rows.items() if day > REFERENCE_DATE)
         self.assertEqual(summary, (
             "February 2027", 10, month_to_date,
-            sum(v for d, v in february_2026.items() if d.day <= 10), sum(february_2026.values()),
+            # Like for like: the rejected 9th and the undecided 3rd are left out of last year too.
+            sum(v for d, v in february_2026.items() if d.day <= 10 and d.day not in (3, 9)),
+            sum(february_2026.values()),
             projected, 2,
         ))
+
+    def test_daily_report_is_one_wide_table_for_tableau(self):
+        rows = {r[0]: r[1:] for r in self.query(
+            """
+            SELECT calendar_date, is_recent_day, is_comparison_day, is_reference_month, is_published,
+                   total_count, previous_year_total_count, projected_total_count, report_reference_date,
+                   report_month_to_date_count, report_previous_year_month_to_date_count
+            FROM gold.rpt_daily_report
+            """
+        )}
+        self.assertEqual(min(rows), date(2026, 1, 1))
+        self.assertEqual(max(rows), date(2027, 2, 28))
+        self.assertEqual(sorted(d for d, r in rows.items() if r[0]), days(date(2027, 2, 1), REFERENCE_DATE))
+        self.assertEqual(sorted(d for d, r in rows.items() if r[1]), days(date(2027, 2, 8), REFERENCE_DATE))
+        self.assertEqual(sum(1 for r in rows.values() if r[2]), 28)
+        self.assertEqual({r[7] for r in rows.values()}, {REFERENCE_DATE})
+        self.assertIsNone(rows[date(2027, 2, 9)][4])  # Rejected: null, never zero.
+        self.assertEqual(rows[date(2027, 2, 5)][5], self.batches[date(2026, 2, 5)]["authorization_count"])
+        month = dict(self.query("SELECT calendar_date, projected_total_count FROM gold.rpt_month_daily"))
+        self.assertEqual({d: r[6] for d, r in rows.items() if r[2]}, month)
+        published = [r for d, r in rows.items() if r[2] and r[3] and d <= REFERENCE_DATE]
+        self.assertEqual(rows[REFERENCE_DATE][8], sum(r[4] for r in published))
+        self.assertEqual(rows[REFERENCE_DATE][9], sum(r[5] for r in published))
 
     def test_day_detail_by_brand_and_variant(self):
         rows = self.query(
@@ -337,6 +362,31 @@ class GoldPostgresTest(unittest.TestCase):
             {(m.date().isoformat(), m.hour) for m in missing},
         )
         self.assertTrue(all(row[2] > 0 for row in rows if not row[1]))
+
+    def test_daily_report_hours_relate_to_the_day_table_without_name_clashes(self):
+        hour_columns = {r[0] for r in self.query(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'gold' AND table_name = 'rpt_daily_report_hours'"
+        )}
+        day_columns = {r[0] for r in self.query(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'gold' AND table_name = 'rpt_daily_report'"
+        )}
+        self.assertEqual(hour_columns & day_columns, set())
+        rows = self.query(
+            """
+            SELECT h.hour_date, sum(h.hour_total_count), d.total_count, bool_or(h.is_reference_date_hour)
+            FROM gold.rpt_daily_report_hours AS h
+            JOIN gold.rpt_daily_report AS d ON d.calendar_date = h.hour_date
+            GROUP BY h.hour_date, d.total_count ORDER BY h.hour_date
+            """
+        )
+        self.assertEqual([r[0] for r in rows], days(date(2027, 2, 8), REFERENCE_DATE))
+        self.assertEqual([r[3] for r in rows], [False, False, True])
+        # The rejected 9th has no hours and no day total: missing, never zero.
+        self.assertEqual((rows[1][1], rows[1][2]), (None, None))
+        for row in (rows[0], rows[2]):
+            self.assertEqual(row[1], row[2])
 
     def test_day_ranking_covers_the_reference_year(self):
         rows = self.query(

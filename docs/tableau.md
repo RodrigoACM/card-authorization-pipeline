@@ -125,7 +125,16 @@ psql -P pager=off -h 127.0.0.1 -U tableau_reader -d personalos -c "SELECT 1"   #
 
 ## Data sources and fields
 
-Create **one data source per view** (drag the view to the canvas, no joins). Each view is already shaped for its chart, so joins in Tableau would only duplicate rows. Name each data source after the view, without the `rpt_` prefix, for example `Recent days`.
+The workbook uses **two data sources**, each built from wide views related in Tableau's logical layer (relationships, not joins, so no row is duplicated):
+
+| Data source | Views and relationship | Feeds |
+|---|---|---|
+| `Daily report` | `rpt_daily_report` (one row per day, January 1 of the previous year to the end of the reference month) related to `rpt_daily_report_hours` (hour × brand × variant, 72 hours) on `calendar_date = hour_date` | The whole daily report: last 10 days, month vs last year with the projection, day detail, 72-hour curve, summary |
+| `Pipeline health` | `rpt_pipeline_days` related to `rpt_pipeline_events` and `rpt_pipeline_quarantine` on `calendar_date = reference_date` | Status tiles and calendar, decline rate vs the rule, quarantine, latest events |
+
+`rpt_daily_report` carries a flag per chart (`is_recent_day`, `is_comparison_day`, `is_reference_month`, `is_reference_year`, `is_reference_date`), so each sheet filters one table instead of reading a view of its own, and repeats the one-row summary in its `report_` columns (read them with `MAX()`). `rpt_daily_report_hours` has no column name in common with it, so Tableau keeps every field name as is. Days that were not published have null counts, never zeros.
+
+The per-chart views below (`rpt_recent_days`, `rpt_month_daily`, ...) stay as the building blocks of these two and for checking numbers in SQL.
 
 Amounts are in BRL (`_brl`), counts are authorizations, and rates are fractions between 0 and 1 (format them as percentages). In Tableau, set `brand` and `card_variant_label` as dimensions, dates as discrete or continuous as noted, and the `_rank` columns as dimensions used only for sorting.
 
