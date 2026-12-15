@@ -14,7 +14,8 @@ with events as (
         case status when 'loaded' then 'ok' when 'failed' then 'error' else 'warning' end as severity,
         coalesce(
             error_message,
-            loaded_row_count || ' rows, ' || loaded_authorization_count || ' authorizations'
+            to_char(loaded_row_count, 'FM999,999,999,990') || ' rows, '
+                || to_char(loaded_authorization_count, 'FM999,999,999,990') || ' authorizations'
         ) as detail,
         dag_id,
         dag_run_id
@@ -33,7 +34,7 @@ with events as (
         case outcome when 'accepted' then 'ok' when 'pending_review' then 'warning' else 'error' end,
         coalesce(
             nullif(array_to_string(rejection_reasons, ', '), ''),
-            'volume ' || total_volume || coalesce(', ratio ' || round(volume_ratio, 2), '')
+            'volume ' || to_char(total_volume, 'FM999,999,999,990') || coalesce(', ratio ' || round(volume_ratio, 2), '')
         ),
         dag_id,
         dag_run_id
@@ -107,5 +108,11 @@ select
     severity,
     detail,
     dag_id,
-    dag_run_id
+    dag_run_id,
+    -- The dashboard lists the latest events: newest first, with short labels.
+    row_number() over (order by event_at desc, event_id desc) as event_recency,
+    row_number() over (order by event_at desc, event_id desc) <= 14 as is_latest_event,
+    to_char(event_at at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as event_at_label,
+    to_char(reference_date, 'DD/MM/YYYY') as reference_date_label,
+    ((select max(calendar_date) from {{ ref('rpt_pipeline_days') }}) - reference_date) as event_days_before_last
 from events

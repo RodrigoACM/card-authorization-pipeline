@@ -35,7 +35,7 @@ Two fictional brands, **Viva** and **Blaster Card**, each offer the same four va
 | Platinum | 16% | about R$ 280 |
 | Black/Infinite (BLK/INF) | 6% | about R$ 700 |
 
-The overall average ticket of approved authorizations is close to R$ 182. Every record carries the requested amount, whatever its status: the authorized amount is the requested amount of approved records, and the declined amount shows the value left on the table. Requests declined for insufficient funds (code 51) are larger on average, and a few are extreme, up to R$ 50,000 for Black/Infinite. The largest request of each group is kept, so these outliers stay visible after aggregation.
+The overall average ticket of approved authorizations is close to R$ 182. Every record carries the requested amount, whatever its status: the authorized amount is the requested amount of approved records, and the declined amount shows the value left on the table.
 
 Reports show both brands together, with a breakdown by brand and by variant.
 

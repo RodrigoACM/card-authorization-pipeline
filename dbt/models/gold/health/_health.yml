@@ -39,6 +39,38 @@ models:
                 values: [Published, Published with alert, Waiting, Blocked, No data]
               config:
                 severity: warn
+      - name: week_start
+        description: Monday of the day's week (the calendar's columns).
+      - name: weekday_number
+        description: ISO weekday, 1 = Monday (the calendar's row order).
+      - name: weekday_short
+        description: "Weekday as 'Mon' ... 'Sun'."
+      - name: week_label
+        description: "Monday of the day's week as '12 Oct' (the calendar's column header)."
+      - name: weeks_before_last
+        description: Weeks between this day's week and the latest day's week (0 = latest week).
+      - name: days_before_last
+        description: Days between this day and the latest day (0 = latest day); the dashboard's period filter uses it.
+      - name: is_last_30_days
+        description: True on the 30 days that end with the latest day (the status tiles).
+      - name: is_last_16_weeks
+        description: True from the Monday 15 weeks before the latest day's week (the calendar).
+      - name: seconds_load_to_publication
+        description: Seconds from the start of the Bronze load to the Gold publication.
+      - name: month_label
+        description: "Month as 'Oct 26'."
+      - name: months_before_last
+        description: Calendar months between this day's month and the latest day's month (0 = latest month).
+      - name: day_of_month
+        description: Day of the month without a leading zero, the label of each calendar square.
+      - name: latest_status_label
+        description: Plain-English status of the latest day, null on every other row.
+      - name: report_last_date
+        description: The latest day the pipeline has seen, repeated on every row.
+      - name: report_last_date_label
+        description: "report_last_date as 'Jan 30, 2027'."
+      - name: last_published_at_label
+        description: "Time of the latest Gold publication in São Paulo as 'DD/MM/YYYY HH:MM', repeated on every row (freshness)."
 
   - name: rpt_pipeline_events
     description: >
@@ -50,6 +82,16 @@ models:
           - unique:
               config:
                 severity: warn
+      - name: event_recency
+        description: 1 for the newest event, 2 for the one before, and so on.
+      - name: is_latest_event
+        description: True on the 14 newest events (the dashboard's event list).
+      - name: event_at_label
+        description: "Event time in São Paulo as 'DD/MM HH:MM'."
+      - name: reference_date_label
+        description: "Reference date as 'DD/MM/YYYY'."
+      - name: event_days_before_last
+        description: Days between the event's reference date and the latest day of rpt_pipeline_days.
       - name: severity
         data_tests:
           - accepted_values:
@@ -73,3 +115,13 @@ models:
             expression: "row_count <= batch_quarantined_row_count"
           config:
             severity: warn
+    columns:
+      - name: quarantine_batch_label
+        description: "Dashboard label of the batch: 'Batch DD/MM/YY · N records'."
+      - name: quarantine_reason_label
+        description: >
+          The reason in plain English. 'Valid, but the batch was rejected' (batch_rejected) marks valid
+          records held because another record of the same batch is invalid: a batch is accepted or
+          rejected whole.
+      - name: quarantine_days_before_last
+        description: Days between the batch's reference date and the latest day of rpt_pipeline_days.
