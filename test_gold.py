@@ -470,6 +470,8 @@ class GoldPostgresTest(unittest.TestCase):
         ))
         self.assertEqual(settings["default_transaction_read_only"], "on")
         self.assertEqual(settings["timezone"], "America/Sao_Paulo")
+        # Tableau opens several connections per workbook (migration 007).
+        self.assertEqual(self.query("SELECT rolconnlimit FROM pg_roles WHERE rolname = 'tableau_reader'"), [(30,)])
 
     def test_publication_is_audited_and_the_alert_is_emailed_once(self):
         from publication import NotPublished, read_publication, record_publication
