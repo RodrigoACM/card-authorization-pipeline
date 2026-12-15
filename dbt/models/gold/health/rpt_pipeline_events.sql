@@ -107,5 +107,11 @@ select
     severity,
     detail,
     dag_id,
-    dag_run_id
+    dag_run_id,
+    -- The dashboard lists the latest events: newest first, with short labels.
+    row_number() over (order by event_at desc, event_id desc) as event_recency,
+    row_number() over (order by event_at desc, event_id desc) <= 14 as is_latest_event,
+    to_char(event_at at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as event_at_label,
+    to_char(reference_date, 'DD/MM/YYYY') as reference_date_label,
+    ((select max(calendar_date) from {{ ref('rpt_pipeline_days') }}) - reference_date) as event_days_before_last
 from events
