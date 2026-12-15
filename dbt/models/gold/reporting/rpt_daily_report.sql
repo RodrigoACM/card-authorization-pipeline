@@ -94,7 +94,7 @@ select
     context.reference_date - days.calendar_date as days_before_reference,
 
     -- Ready-made labels (Tableau shows them as they are; numbers stay numeric above).
-    to_char(round(daily.total_count / 1000.0), 'FM999,990') || 'K' as total_label,
+    to_char(round(daily.total_count / 1000.0), 'FM999,990') || 'k' as total_label,
     case when days.calendar_date > context.reference_date - {{ var('comparison_days') }}
             and days.calendar_date <= context.reference_date
         then to_char(daily.change_vs_previous_week * 100, 'FMS990.0') || '% vs last week'

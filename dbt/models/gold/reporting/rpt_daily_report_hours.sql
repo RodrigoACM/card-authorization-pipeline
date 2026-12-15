@@ -24,7 +24,7 @@ select
     -- The day each hour belongs to, as the curve's panel labels.
     to_char(hours.calendar_date, 'Dy - DD/MM') as hour_day_label,
     case when daily.reference_date is not null
-        then 'Total: ' || to_char(round(daily.total_count / 1000.0), 'FM999,990') || 'K ('
+        then 'Total: ' || to_char(round(daily.total_count / 1000.0), 'FM999,990') || 'k ('
             || to_char(daily.approval_rate * 100, 'FM990.0') || '% approved)'
         else 'Not published' end as hour_day_total_label,
     case when daily.reference_date is not null
