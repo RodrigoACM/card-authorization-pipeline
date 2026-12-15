@@ -6,6 +6,8 @@ unauthenticated, such as Mailpit on 127.0.0.1:1025.
 
 Settings: ``AUTH_SMTP_HOST`` (127.0.0.1), ``AUTH_SMTP_PORT`` (1025),
 ``AUTH_ALERT_FROM`` and ``AUTH_ALERT_TO`` (comma-separated).
+``AUTH_ENVIRONMENT`` (for example ``prod``) is added to the subject, so the
+shared inbox tells production apart from development.
 """
 
 from dataclasses import dataclass, field
@@ -26,6 +28,11 @@ KINDS = {
     "pending_review": "Pending review",
     "anomaly_published": "Operational anomaly published",
 }
+
+
+def subject_prefix(environ=os.environ) -> str:
+    environment = environ.get("AUTH_ENVIRONMENT", "").strip()
+    return f"{SUBJECT_PREFIX[:-1]} · {environment}]" if environment else SUBJECT_PREFIX
 
 
 @dataclass(frozen=True)
@@ -62,7 +69,7 @@ class Notification:
 
     @property
     def subject(self) -> str:
-        return f"{SUBJECT_PREFIX} {KINDS[self.kind]}: {self.batch_id or self.reference_date}"
+        return f"{subject_prefix()} {KINDS[self.kind]}: {self.batch_id or self.reference_date}"
 
     def body(self) -> str:
         lines = [
