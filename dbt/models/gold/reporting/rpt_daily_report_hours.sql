@@ -8,6 +8,10 @@
 -- table). A missing hour keeps null counts, never zeros.
 with context as (
     select reference_date from {{ ref('rpt_report_context') }}
+),
+
+daily as (
+    select * from {{ ref('fct_daily_authorizations') }}
 )
 
 select
@@ -17,6 +21,17 @@ select
     hours.hour as hour_of_day,
     lpad(hours.hour::text, 2, '0') || 'h' as hour_label,
     hours.hour_sequence,
+    -- The day each hour belongs to, as the curve's panel labels.
+    to_char(hours.calendar_date, 'Dy DD/MM') as hour_day_label,
+    case when daily.reference_date is not null
+        then 'Total: ' || to_char(round(daily.total_count / 1000.0), 'FM999,990') || 'K ('
+            || to_char(daily.approval_rate * 100, 'FM990.0') || '% approved)'
+        else 'Not published' end as hour_day_total_label,
+    case when daily.reference_date is not null
+        then 'Peak: ' || lpad(daily.peak_hour::text, 2, '0') || 'h-'
+            || lpad(((daily.peak_hour + 1) % 24)::text, 2, '0') || 'h · '
+            || to_char(daily.peak_hour_count, 'FM999,999,990')
+        else ' ' end as hour_day_peak_label,
     hours.brand,
     hours.brand_rank,
     hours.card_variant,
@@ -30,3 +45,5 @@ select
     hours.authorized_amount_brl as hour_authorized_amount_brl
 from {{ ref('rpt_hourly_72h') }} as hours
 cross join context
+left join daily
+    on daily.reference_date = hours.calendar_date

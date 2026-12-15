@@ -90,6 +90,15 @@ select
     daily.previous_week_total_count,
     daily.change_vs_previous_week,
     ranked.volume_rank_in_year,
+    context.reference_date - days.calendar_date as days_before_reference,
+
+    -- Ready-made labels (Tableau shows them as they are; numbers stay numeric above).
+    to_char(round(daily.total_count / 1000.0), 'FM999,990') || 'K' as total_label,
+    case when days.calendar_date > context.reference_date - {{ var('comparison_days') }}
+            and days.calendar_date <= context.reference_date
+        then to_char(daily.change_vs_previous_week * 100, 'FMS990.0') || '% vs last week'
+        else ' '
+    end as change_vs_previous_week_label,
 
     -- Same calendar day last year (the month view is aligned by calendar day).
     (days.calendar_date - interval '1 year')::date as previous_year_date,
@@ -124,7 +133,36 @@ select
     month_summary.previous_year_month_to_date_count as report_previous_year_month_to_date_count,
     month_summary.month_to_date_change as report_month_to_date_change,
     month_summary.previous_year_month_count as report_previous_year_month_count,
-    month_summary.projected_month_count as report_projected_month_count
+    month_summary.projected_month_count as report_projected_month_count,
+
+    -- The summary as ready-made labels.
+    to_char(context.reference_date, 'Mon FMDD, YYYY') as report_reference_date_label,
+    to_char(context.total_count, 'FM999,999,990') as report_total_label,
+    '#' || context.year_to_date_volume_rank || ' volume of the year' as report_year_rank_label,
+    '(' || context.peak_hour_label || ') - ' || to_char(context.peak_hour_count, 'FM999,999,990')
+        as report_peak_hour_text,
+    to_char(context.month_to_date_count, 'FM999,999,999,990') as report_month_to_date_label,
+    to_char(context.year_to_date_count, 'FM999,999,999,990') as report_year_to_date_label,
+    to_char(context.year_busiest_day_count, 'FM999,999,990') as report_year_busiest_day_label,
+    '(' || to_char(context.year_busiest_day, 'DD/Mon') || ')' as report_year_busiest_day_date_label,
+    '(' || to_char(context.year_busiest_hour_start, 'HH24') || 'h-'
+        || to_char(context.year_busiest_hour_start + interval '1 hour', 'HH24') || 'h) - '
+        || to_char(context.year_busiest_hour_count, 'FM999,999,990') as report_year_busiest_hour_label,
+    '(' || to_char(context.year_busiest_hour_start, 'DD/Mon') || ')' as report_year_busiest_hour_date_label,
+    'R$ ' || to_char(context.authorized_amount_brl / 1000000.0, 'FM999,990.0') || 'M' as report_authorized_amount_label,
+    'R$ ' || to_char(context.average_ticket_brl, 'FM999,990.00') as report_average_ticket_label,
+    to_char(context.decline_rate * 100, 'FM990.0') || '%' as report_decline_rate_label,
+    'limit ' || to_char(context.decline_rate_threshold * 100, 'FM990') || '%' as report_decline_limit_label,
+    to_char(month_summary.month_to_date_count / 1000000.0, 'FM999,990.00') || 'M ('
+        || to_char(month_summary.month_to_date_change * 100, 'FMS990.0') || '%)' as report_month_to_date_short_label,
+    to_char(month_summary.previous_year_month_to_date_count / 1000000.0, 'FM999,990.00') || 'M'
+        as report_previous_year_month_to_date_short_label,
+    to_char(month_summary.projected_month_count / 1000000.0, 'FM999,990.00') || 'M  vs  '
+        || to_char(month_summary.previous_year_month_count / 1000000.0, 'FM999,990.00') || 'M last year'
+        as report_projection_label,
+    to_char(context.reference_date, 'Mon/YY') as report_month_short_label,
+    to_char(context.reference_date - interval '1 year', 'Mon/YY') as report_previous_year_month_short_label,
+    extract(day from context.reference_date)::int as report_cut_off_day
 from days
 cross join context
 cross join month_summary

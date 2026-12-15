@@ -634,7 +634,7 @@ const LIN = [
   ["rpt_day_detail", 8, "view", "Day detail by brand and variant: average ticket and authorized amount.", ["dim_brand", "dim_card_variant", "fct_authorizations", "fct_daily_authorizations", "rpt_report_context"]],
   ["rpt_hourly_72h", 8, "view", "The 72-hour curve by hour.", ["dim_brand", "dim_card_variant", "fct_authorizations", "rpt_report_context"]],
   ["rpt_month_summary", 9, "view", "Month totals, actual plus projected, against last year.", ["rpt_month_daily"]],
-  ["rpt_daily_report_hours", 9, "view", "Tableau: the hourly side of the daily report (72 hours by brand and variant).", ["rpt_hourly_72h", "rpt_report_context"]],
+  ["rpt_daily_report_hours", 9, "view", "Tableau: the hourly side of the daily report (72 hours by brand and variant).", ["fct_daily_authorizations", "rpt_hourly_72h", "rpt_report_context"]],
   ["rpt_daily_report", 10, "view", "Tableau: the daily report in one wide table, one row per day, with a flag for each chart.", ["dim_date", "fct_daily_authorizations", "rpt_month_daily", "rpt_month_summary", "rpt_report_context"]],
   ["Daily Authorizations", 11, "tableau", "Tableau dashboard: last 10 days, month vs last year with projection, day detail, 72-hour curve, summary. One data source: two related views.", ["rpt_daily_report", "rpt_daily_report_hours"]],
   ["Pipeline Health", 11, "tableau", "Tableau dashboard: status tiles and calendar, quarantine, reviews, decline alerts, events.", ["rpt_pipeline_days", "rpt_pipeline_events", "rpt_pipeline_quarantine"]],
