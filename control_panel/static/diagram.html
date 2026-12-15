@@ -263,7 +263,7 @@
     <div class="card step o"><h3><span class="n">6</span>Quality gate</h3><p>Decides the batch's fate: <b class="blue">accepted</b>, <b class="orange">pending review</b> (volume ≤ 30% of a comparable day) or <b style="color:var(--bad)">rejected</b>. The decision is audited.</p><div class="where">audit.batch_quality_results</div></div>
     <div class="card step o"><h3><span class="n">7</span>Human review</h3><p>Low volume may be real or a partial extract, so a person approves or rejects it in the Airflow UI. Only an approved batch moves on.</p><div class="where">HITLOperator · audit.batch_reviews</div></div>
     <div class="card step"><h3><span class="n">8</span>Gold publication</h3><p>dbt builds the star schema and the report views from accepted batches only. The decline rate is compared with the rule in effect on that date (70%, then 60% from Feb 2027).</p><div class="where">dbt build --select tag:gold · audit.batch_publications</div></div>
-    <div class="card step"><h3><span class="n">9</span>Tableau</h3><p>Opens a Hyper extract that the pipeline rebuilds from the <code>gold</code> views after every run: the Daily Authorizations report, with the year's top-5 days, holidays and events marked and a seasonal theme chosen by date. Pipeline Health comes next.</p><div class="where">tableau/data/card_authorizations.hyper</div></div>
+    <div class="card step"><h3><span class="n">9</span>Tableau</h3><p>Opens a Hyper extract that the pipeline rebuilds from the <code>gold</code> views after every run: the Daily Authorizations report, with the year's top-5 days, holidays and events marked and a seasonal theme chosen by date, and Pipeline Health: the status of each day, freshness, events, and data quality.</p><div class="where">tableau/data/card_authorizations.hyper</div></div>
   </div>
 </section>
 
@@ -378,7 +378,7 @@
     <div class="layer" style="border-color:rgba(61,214,198,.5)"><b style="color:var(--teal)">Reference</b><span>Seeds: calendar, codes, brands, variants, alert rules.</span></div>
     <div class="layer" style="border-color:rgba(195,206,227,.5)"><b style="color:var(--silver)">Silver</b><span>Clean, typed, checked. Bad batches go to quarantine.</span></div>
     <div class="layer" style="border-color:rgba(242,193,78,.55)"><b style="color:var(--gold)">Gold</b><span>Star schema + report and health views. Accepted batches only.</span></div>
-    <div class="layer" style="border-color:rgba(167,139,250,.6)"><b style="color:var(--violet)">Tableau</b><span>Daily Authorizations over a Hyper extract of <code>gold</code>, read-only. Pipeline Health next.</span></div>
+    <div class="layer" style="border-color:rgba(167,139,250,.6)"><b style="color:var(--violet)">Tableau</b><span>Daily Authorizations over a Hyper extract of <code>gold</code>, read-only, and Pipeline Health.</span></div>
   </div>
   <p class="lead">Model-level lineage, built from every <code>ref()</code> and <code>source()</code> in the project. <b class="blue">Hover or click a box</b>: its ancestors light up in blue and everything that depends on it in orange.</p>
   <div class="card glow-blue stage lineage-wrap">
@@ -639,7 +639,7 @@ const LIN = [
   ["rpt_daily_report_hours", 9, "view", "Tableau: the hourly side of the daily report (72 hours by brand and variant).", ["fct_daily_authorizations", "rpt_hourly_72h", "rpt_report_context"]],
   ["rpt_daily_report", 10, "view", "Tableau: the daily report in one wide table, one row per day, with a flag for each chart.", ["dim_date", "fct_daily_authorizations", "rpt_month_daily", "rpt_month_summary", "rpt_report_context"]],
   ["Daily Authorizations", 11, "tableau", "Tableau dashboard: last 10 days with top-5 days and events, month vs last year with projection, reference day by brand and product, 72-hour curve, summary; seasonal themes. One data source: two related views in a Hyper extract.", ["rpt_daily_report", "rpt_daily_report_hours"]],
-  ["Pipeline Health", 11, "tableau", "Planned Tableau dashboard (next stage): status tiles and calendar, quarantine, reviews, decline alerts, events.", ["rpt_pipeline_days", "rpt_pipeline_events", "rpt_pipeline_quarantine"]],
+  ["Pipeline Health", 11, "tableau", "Tableau dashboard: status by day in a GitHub-style grid, freshness, events, quarantine, and decline alerts.", ["rpt_pipeline_days", "rpt_pipeline_events", "rpt_pipeline_quarantine"]],
 ];
 const KIND = {
   source: { c: "#d39563", label: "SOURCE" }, seed: { c: "#3dd6c6", label: "SEED" },

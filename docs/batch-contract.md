@@ -24,7 +24,7 @@ Each record contains:
 | `status` | `approved`, `declined`, or `timeout`. |
 | `authorization_count` | Positive integer. |
 | `requested_amount_cents` | Total amount requested by the group's authorizations, in BRL cents, for every status. The authorized amount is the requested amount of approved records. |
-| `max_requested_amount_cents` | Largest single request in the group. It cannot exceed `requested_amount_cents` or fall below the group's average request. It shows outliers, such as a very large request declined for insufficient funds, that the group total would hide. |
+| `max_requested_amount_cents` | Largest single request in the group. It cannot exceed `requested_amount_cents` or fall below the group's average request. It shows outliers that the group total would hide. |
 
 ## Landing and replay
 

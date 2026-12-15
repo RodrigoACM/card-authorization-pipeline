@@ -3,7 +3,7 @@
 Tableau Desktop reads the `gold` schema of `autorizacoes_dev` through a **Hyper extract** that the pipeline rebuilds at the end of every batch run. Tableau never connects to PostgreSQL:
 
 - **Daily Authorizations** (built) follows the daily report ("Diário"): the last 10 days with the day highlights, the month day by day against the same month last year with the dashed projection, the reference day by brand and product, the 72-hour curve, and the authorization summary, in seasonal themes.
-- **Pipeline Health** (planned, next stage) will show where each day stands in the pipeline: batches, quarantine, reviews, and publications, with the decline-rate alerts. Its specification is below.
+- **Pipeline Health** (built) shows, at a glance, whether each day's file arrived, passed the checks, and was published, and how healthy the data is: status by day, freshness, pipeline events, quarantine, and decline-rate alerts.
 
 All data is fictional. The workbook (`.twb`, `.twbx`), extracts (`.hyper`), and exported data sources stay on the local machine and out of Git (`.gitignore`). The control panel's Tableau tile opens the workbook and shows when the extract was last rebuilt.
 
@@ -188,7 +188,7 @@ The daily report needs few calculations, because its labels come from SQL:
 
 For checks in SQL, weighted figures always divide sums, as in Gold: `decline_rate = SUM(declined) / (SUM(approved) + SUM(declined))`.
 
-Colors of Pipeline Health (planned) follow the control panel: Published `#2F7BF5`, Published with alert `#F58A2F`, Waiting `#F5C02F`, Blocked `#D94040`, No data `#9AA3AE`.
+Status colors of Pipeline Health: Published `#22C55E` (green), Published with alert `#F59E0B`, Waiting `#FACC15`, Blocked `#EF4444`, No data `#4B5567`.
 
 ## Daily Authorizations dashboard
 
@@ -281,51 +281,24 @@ Tableau cannot color a title, a header, or a fixed mark from a parameter, so the
 
 ## Pipeline Health dashboard
 
-*Planned: not built yet. This is the specification for the next stage.*
+The workbook is `tableau/card-authorizations-health.twb` (outside Git), separate from the daily report. It has one dashboard, **Pipeline Health**, and one data source, **Pipeline health**: `rpt_pipeline_days` related to `rpt_pipeline_events` and `rpt_pipeline_quarantine` on `calendar_date = reference_date`, read from the same Hyper extract. It shows real data only: on a normal day almost everything is green, and failures appear when a scenario is run (see [scenarios](scenarios.md)).
 
-Size: **Fixed, 1600 × 1000**. Title **Pipeline health**.
+Layout: dark mode, **1920 × 1900**, font Myriad Pro. A left column holds the logo, the title, a short explanation, and two small charts over a background picture (`tableau/banners/CAP_health_bg.png`); the rest are solid cards. Time always reads from the oldest (left or top) to the newest. Tooltips use a bold light-blue label with a colon and a white value.
 
-### Sheet 8 · Status tiles
+**Weeks back** (parameter, 0–52) moves the 16-week period back in time; 0 ends it on the latest day. Every sheet filters the same period, built on calendar weeks (`weeks_before_last`).
 
-Data source `Pipeline days`, filter `Last 30 days` = true. Columns `status_group`, Text `Days`, Color `status_group` with the status colors. Title **Last 30 days**.
+| Block | What it shows | Fields |
+|---|---|---|
+| Header | Latest day, its status, and the last publication | `days_before_last`, `status_group`, `last_published_at_label` |
+| **Pipeline** tiles | Days per status in the 16 weeks, and **File to report**: the median time from the Bronze load to the publication over the last 7 days, as h:mm:ss | `status_group`, `seconds_load_to_publication` |
+| **Day by day** | A GitHub-style grid: columns Week 1 (oldest) to Week 16, rows Monday to Sunday, the day of the month in each square, colored by status | `weeks_before_last`, `weekday_short`, `weekday_number`, `day_of_month`, `status_group` |
+| **Pipeline events** | Audit events of the last week of the period, oldest first, with a severity dot (ok, warning, error) | `event_at_label`, `reference_date_label`, `event_label`, `outcome`, `detail`, `severity`, `event_days_before_last` |
+| **Data quality** tiles | Data freshness (up to date, or how many days behind), batches checked, rejected batches, records quarantined, quarantine rate, decline alerts | `is_published`, `quality_outcome`, `quarantined_row_count`, `loaded_row_count`, `is_decline_alert` |
+| **Decline rate** | Daily decline rate against the rule in effect (axis fixed 0–100%); the step from 70% to 60% on 2027-02-01 is the rule change | `decline_rate`, `decline_rate_threshold` |
+| **Quarantine** | Quarantined records by batch: invalid records in red, valid records held with a rejected batch in gray | `quarantine_batch_label`, `quarantine_reason_label`, `row_count`, `quarantine_days_before_last` |
+| Left column | Days by status per month (last 6 months) and the minutes from file to report per day | `month_label`, `months_before_last`, `minutes_load_to_publication` |
 
-### Sheet 9 · Status calendar
-
-Data source `Pipeline days`.
-
-1. Columns: `WEEK(calendar_date)` (discrete, labeled by month); Rows: `WEEKDAY(calendar_date)`. Mark **Square**, Color `status_group`.
-2. Filter by `YEAR(calendar_date)` or a date range.
-3. Tooltip: `calendar_date`, `pipeline_status`, `batch_id`, `rejection_reasons`, `review_decision` and `reviewer`, `decline_rate` against `decline_rate_threshold` (`decline_rule_version`), `alert_status`, `arrival_detail`.
-
-Title **Day by day**.
-
-### Sheet 10 · Quarantine
-
-Data source `Pipeline quarantine`. Rows `quarantine_reason`, Columns `SUM(row_count)`, Color `batch_id`. Tooltip `batch_quarantined_row_count`, `batch_rejection_reasons`, `authorization_count`. A record can carry several reasons, so the bars of one batch may add up to more than `batch_quarantined_row_count`; state this in the caption. Title **Quarantined records by reason**.
-
-### Sheet 11 · Reviews
-
-Data source `Pipeline days`, filter `review_decision` is not null. Text table: `calendar_date`, `review_reason`, `total_volume`, `expected_volume`, `volume_ratio` (percentage), `review_decision`, `reviewer`, `review_comment`, `reviewed_at`. Title **Manual reviews**.
-
-### Sheet 12 · Decline rate and alerts
-
-Data source `Daily summary`. Columns `reference_date` (continuous day); Rows `decline_rate` (line, blue) and `decline_rate_threshold` (line, gray, step: Marks → Path → Step) on a dual synchronized axis. Color the `decline_rate` marks orange where `Threshold exceeded`. Tooltip `decline_rule_version`. The step from 70% to 60% on 2027-02-01 is the rule change. Title **Decline rate vs the rule in effect**.
-
-### Sheet 13 · Events
-
-Data source `Pipeline events`. Text table sorted by `event_at` descending: `event_at`, `reference_date`, `event_label`, `outcome`, `detail`, `dag_run_id`; Color by `severity` (ok blue, warning orange, error red). Filter `event_at` relative date "Last 7 days" (anchored on today; use "Last 30 days" during the demo). Title **Pipeline events**.
-
-### Sheet 14 · Processing time (optional)
-
-Data source `Pipeline days`. Columns `calendar_date`, Rows `load_duration_seconds` and `minutes_load_to_publication`. Title **Load and publication time**.
-
-### Layout
-
-| Row | Content |
-|---|---|
-| Top | Title and Sheet 8 |
-| Middle | Sheet 9 (wide) and Sheet 12 |
-| Bottom | Sheet 10, Sheet 11, Sheet 13 |
+Each status is a measure (`IF MIN([status_group]) = '<status>' THEN 0 END`) on a `Measure Values` axis colored by `Measure Names`, because Tableau ignores a palette written for a dimension in the workbook XML. Labels such as week, batch, and reason come ready-made from SQL, so a change in wording is a change in dbt.
 
 ## Checking the numbers against the database
 
@@ -355,7 +328,7 @@ psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT 
 psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT brand, sum(total_count) AS total, sum(authorized_amount_brl) AS authorized_brl, round(sum(authorized_amount_brl) / nullif(sum(approved_count), 0), 2) AS average_ticket FROM rpt_day_detail WHERE is_reference_date GROUP BY ROLLUP (brand) ORDER BY brand"
 ```
 
-**Pipeline status** (Pipeline Health, when built):
+**Pipeline status** (Pipeline Health tiles and Day by day):
 
 ```bash
 psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT status_group, pipeline_status, count(*) FROM rpt_pipeline_days GROUP BY 1, 2 ORDER BY 1, 2"
