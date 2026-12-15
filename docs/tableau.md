@@ -1,11 +1,11 @@
 # Tableau dashboards
 
-Two Tableau Desktop dashboards read the `gold` schema of `autorizacoes_dev` through a **Hyper extract** that the pipeline rebuilds at the end of every batch run. Tableau never connects to PostgreSQL:
+Tableau Desktop reads the `gold` schema of `autorizacoes_dev` through a **Hyper extract** that the pipeline rebuilds at the end of every batch run. Tableau never connects to PostgreSQL:
 
-- **Daily Authorizations** follows the daily report ("Diário"): the authorization summary, the last 10 days with the moving average, the month day by day against the same month last year with the dashed projection, the day detail by brand and variant, and the 72-hour curve.
-- **Pipeline Health** shows where each day stands in the pipeline: batches, quarantine, reviews, and publications, with the decline-rate alerts.
+- **Daily Authorizations** (built) follows the daily report ("Diário"): the last 10 days with the day highlights, the month day by day against the same month last year with the dashed projection, the reference day by brand and product, the 72-hour curve, and the authorization summary, in seasonal themes.
+- **Pipeline Health** (planned, next stage) will show where each day stands in the pipeline: batches, quarantine, reviews, and publications, with the decline-rate alerts. Its specification is below.
 
-All data is fictional. The workbook (`.twb`, `.twbx`), extracts (`.hyper`), and exported data sources stay on the local machine and out of Git (`.gitignore`). This document is the specification and the build guide; the workbook is rebuilt from it.
+All data is fictional. The workbook (`.twb`, `.twbx`), extracts (`.hyper`), and exported data sources stay on the local machine and out of Git (`.gitignore`). The control panel's Tableau tile opens the workbook and shows when the extract was last rebuilt.
 
 ## Contents
 
@@ -177,105 +177,63 @@ Arrays are flattened to text for Tableau (`rejection_reasons`, `batch_rejection_
 
 ## Calculated fields
 
-Create these in the data source named in brackets. Weighted figures sum first and divide after, as in Gold: never average a daily rate or ticket.
+The daily report needs few calculations, because its labels come from SQL:
 
-| Name | Data source | Formula |
+| Name | Formula | Use |
 |---|---|---|
-| `Average ticket` | Day detail | `SUM([authorized_amount_brl]) / SUM([approved_count])` |
-| `Decline rate` | Day detail | `SUM([declined_count]) / (SUM([approved_count]) + SUM([declined_count]))` |
-| `Actual` | Month daily | `IF NOT [is_projection] THEN [total_count] END` |
-| `Projection` | Month daily | `[projected_total_count]` |
-| `Last year` | Month daily | `[previous_year_total_count]` |
-| `Day tooltip` | Month daily | `[weekday_name] + IFNULL(" · " + [calendar_event], "") + IFNULL(" · " + [holiday_name], "")` |
-| `Last year tooltip` | Month daily | `STR([previous_year_date]) + " " + [previous_year_weekday_name] + IFNULL(" · " + [previous_year_calendar_event], "")` |
-| `Change vs previous week` | Recent days | `[change_vs_previous_week]` formatted as percentage, colored by sign |
-| `Comparison period` | Recent days | `IF [is_comparison_day] THEN "Last 3 days" ELSE "Earlier" END` |
-| `Last 30 days` | Pipeline days | `[calendar_date] > {MAX([calendar_date])} - 30` |
-| `Days` | Pipeline days | `COUNTD([calendar_date])` |
-| `Threshold exceeded` | Daily summary | `[decline_rate] > [decline_rate_threshold]` |
+| `Average ticket BRL` | `SUM([hour_authorized_amount_brl]) / SUM([hour_approved_count])` | Average ticket by variant. Weighted: never average a daily ticket. |
+| `Active theme` | `{ FIXED : MAX(IF [Theme] = "Auto" THEN [report_theme] ELSE [Theme] END) }` | The theme in use (see Seasonal themes). |
+| `Show <theme>` (one per theme) | `[Active theme] = "<theme>"` | Dynamic zone visibility of each theme's banner and copies. |
+| `<series> · <theme>` (one per series and theme) | `IF MIN([Active theme]) = "<theme>" THEN <series> END` | Chart series colored per theme through `Measure Names`. |
 
-Colors follow the control panel: blue for data and healthy states, orange for alerts and actions, red for blocked days, gray for no data. Status colors in Pipeline Health: Published `#2F7BF5`, Published with alert `#F58A2F`, Waiting `#F5C02F`, Blocked `#D94040`, No data `#9AA3AE`. Use green and red only for up and down changes.
+For checks in SQL, weighted figures always divide sums, as in Gold: `decline_rate = SUM(declined) / (SUM(approved) + SUM(declined))`.
+
+Colors of Pipeline Health (planned) follow the control panel: Published `#2F7BF5`, Published with alert `#F58A2F`, Waiting `#F5C02F`, Blocked `#D94040`, No data `#9AA3AE`.
 
 ## Daily Authorizations dashboard
 
-Size: **Fixed, 1600 × 1000** (Dashboard → Size). Title: the `report_title` field, so a day above the decline threshold reads `Daily authorizations <date> · Possible authorization issue`.
+The workbook is `tableau/card-authorizations-daily-themes.twb` (outside Git). It has one dashboard, **Daily report**, and one data source, **Daily report**: `rpt_daily_report` related to `rpt_daily_report_hours` on `calendar_date = hour_date`, read from the Hyper extract. Every text in it comes ready-made from SQL (the `_label` columns), so Tableau only places and colors it, and a change in wording is a change in dbt, tested in CI. Every column is described in the dbt docs (`dbt/models/gold/_gold.yml`).
 
-### Sheet 1 · Summary
+From top to bottom:
 
-Data source `Report context`. A text table of tiles:
+| Block | What it shows | Fields |
+|---|---|---|
+| Banner and header | Theme banner (top and bottom), month and "Updated through" date | `report_month_label`, `report_reference_date_label` |
+| **Authorizations by day** | The last 10 days as stacked bars, approved (main color) and declined + timeout (accent), with the day total above, the day's highlight, and the change vs the same weekday last week on the last 3 days | `is_recent_day`, `day_label`, `day_highlight_label`, `total_label`, `approved_count`, `not_approved_count`, `change_vs_previous_week_label` |
+| **Day view vs same month last year** | The month day by day against the same calendar days last year, with the dashed projection from the reference day to the end of the month; on the right, "Up to day N" and the month block in three lines (month to date vs last year, projected month vs last year), the change in green `#00B050` or red `#C00000` | `is_reference_month`, `day_of_month`, `total_count`, `previous_year_total_count`, `projected_total_count`, `report_cut_off_day`, `report_month_*_label` |
+| **Volume by brand and product** (blue section) | Reference day by brand and product, in thousands; "Detail: Sat - 30/01" with the ★ note of a top-5 day in the corner | `is_reference_date_hour`, `brand_display_label`, `brand_variant_product_label`, `hour_total_count`, `report_reference_day_label`, `report_top_volume_note` |
+| **Share by variant and brand** | Two pies with white borders and white labels: variant (Black/Infinite together) and brand | `card_variant_label`, `brand_display_label`, `hour_total_count` |
+| **Average ticket by variant** and KPIs | Weighted average ticket per variant (`SUM(amount) / SUM(approved)`), authorized amount, average ticket, decline rate against the limit in effect | `hour_authorized_amount_brl`, `hour_approved_count`, `report_authorized_amount_label`, `report_average_ticket_label`, `report_decline_rate_label`, `report_decline_limit_label` |
+| **72-hour curve** | Authorizations per hour over the last three days, one panel per day with its total and peak hour | `hour_day_label`, `hour_day_total_label`, `hour_day_peak_label`, `hour_of_day`, `hour_total_count` |
+| **Authorization summary** | Six tiles: day summary (total and rank in the year), peak hour, month to date, year to date, year records (busiest day), busiest hour | `report_total_label`, `report_year_rank_label`, `report_peak_hour_*`, `report_month_to_date_label`, `report_year_to_date_label`, `report_year_busiest_*` |
 
-1. Drag `Measure Names` to Columns and `Measure Values` to Text. Keep only: `total_count`, `month_to_date_count`, `year_to_date_count`, `peak_hour_count`, `average_ticket_brl`, `decline_rate`.
-2. Add to Tooltip and Text: `year_to_date_volume_rank` ("#3 of the year"), `peak_hour_label`, `decline_rate_threshold`, `decline_rule_version`.
-3. A second row with the year records: `year_busiest_day` and `year_busiest_day_count`, `year_busiest_hour_start` and `year_busiest_hour_count`.
-4. Color the decline tile orange when `is_decline_alert` is true.
+Number formats: thousands with a lowercase `k` (`907k`), millions with an uppercase `M` (`21.06M`), money as `R$ 182.54`, rates as `15.0%`. Brand names: **Blastercard** (one word) and **Viva**; the top tier is **Black** for Blastercard and **Infinite** for Viva, and **Black/Infinite** where the two are together.
 
-Labels: **Day total** (with "Rank in year: N"), **Month to date**, **Year to date**, **Peak hour** (`17h-18h · N`), **Average ticket (BRL)**, **Decline rate** (with "threshold 60% · decline_rate_v2"), **Busiest day of the year**, **Busiest hour of the year**.
+### Day highlights
 
-### Sheet 2 · Last 10 days
+The 10-day chart celebrates a day, as the original report did. `day_highlight_label` joins, with ` · `:
 
-Data source `Recent days`.
+- `★ #N of the year` when the day is among the 5 busiest of its year, ranked up to the reference date (so a later record does not rewrite history);
+- the holiday name (`holidays` seed);
+- the retail event: Christmas Eve, Mother's Day Saturday, Black Friday, its Saturday and Sunday, Cyber Monday.
 
-1. Columns: `calendar_date` as exact date, discrete; label with `day_label`. Rows: `Measure Values` with `approved_count` and `declined_count`; mark type **Bar**, stacked, color by `Measure Names` (approved blue, declined orange).
-2. Add `moving_average_total_count` as a second axis, mark **Line**, synchronized (right-click the axis → Synchronize Axis), then hide the right axis.
-3. Add `previous_week_total_count` on the same line axis as a **Circle** mark (same weekday one week earlier).
-4. Shade the last 3 days: add `Comparison period` to Color on the bars with a lighter tone for `Earlier`, or add a reference band on `is_comparison_day`.
-5. Tooltip: `weekday_name`, `holiday_name`, `total_count`, `moving_average_days`-day average, `previous_week_date`, `previous_week_total_count`, `change_vs_previous_week`.
-6. A day that was not published has null counts and shows as a gap, never as zero.
+The reference day repeats its ★ note in the blue section (`report_top_volume_note`) and in the summary (`report_year_rank_label`).
 
-Labels: title **Last 10 days · approved and declined**, legend **Approved**, **Declined**, **7-day average**, **Same weekday last week**.
+### Scenarios on the report
 
-### Sheet 3 · Last 3 days vs previous week
-
-Data source `Recent days`, filter `is_comparison_day` = true. Rows `day_label`; a bar for `total_count` and a tick for `previous_week_total_count`; label `Change vs previous week` as a percentage (green up, red down). Title **Last 3 days vs the same weekdays last week**.
-
-### Sheet 4 · Month vs last year (the main view)
-
-Data source `Month daily`.
-
-1. Columns: `day_of_month` (dimension, continuous). Rows: `Measure Values` with `Actual`, `Last year`, and `Projection`. Mark type **Line**.
-2. Color: `Actual` blue, `Last year` gray, `Projection` blue.
-3. Make the projection dashed: on the Marks card choose **Path → Line pattern → dashed** for `Projection` only (put `Measure Names` on Path or edit the line pattern per measure in the legend). The projection starts at the reference day, which repeats its actual value, so the dashed line continues the solid one.
-4. Days are aligned by **calendar day**, not by weekday, on purpose: Saturdays, Sundays, and holidays shift between the years and the shift stays visible.
-5. Tooltip: `Day tooltip`, `Actual`, `Last year tooltip`, `Last year`, and for projected days `Projection`, `baseline_method`, `baseline_date`.
-6. Label the points of `calendar_event` days (Black Friday, its Saturday and Sunday, Cyber Monday) with `calendar_event`.
-7. A header above the chart uses `Month summary`: `month_label`, `month_to_date_count` against `previous_year_month_to_date_count` (`month_to_date_change` as a percentage), `projected_month_count` against `previous_year_month_count`.
-
-Title **<month_label> · day by day vs last year, with projection**. Legend **This year**, **Last year**, **Projection**.
-
-When the reference month has no data a year earlier (for example December 2026, since the history starts in January 2026), `Last year` is empty and there is no projection: the chart shows the actual line only.
-
-### Sheet 5 · Day detail
-
-Data source `Day detail`.
-
-1. Filter `is_reference_date` = true by default. To open another day, replace it with a single-value filter on `reference_date` (shown as a dropdown).
-2. Rows: `brand` (sorted by `brand_rank`), then `card_variant_label` (sorted by `variant_rank`). Columns: `Measure Names`; Text: `total_count`, `approved_count`, `declined_count`, `authorized_amount_brl`, `Average ticket`.
-3. Analysis → Totals → Show Row Grand Totals and subtotals per brand. `Average ticket` stays weighted in the totals because it divides the sums.
-
-Labels: **Brand**, **Variant**, **Authorizations**, **Approved**, **Declined**, **Authorized (BRL)**, **Average ticket (BRL)**.
-
-### Sheet 6 · 72-hour curve
-
-Data source `Hourly 72h`.
-
-1. Columns: `hour_start` as exact date and time, continuous. Rows: `SUM(total_count)`. Mark **Line**; Color: `brand` (optional; without it, the line is the total of both brands).
-2. Missing hours have null counts: Format → Pane → Special Values → **Hide (connect lines)** off, so a missing hour shows as a gap, not as a drop to zero.
-3. Add day boundaries: reference lines at the start of each `calendar_date`.
-
-Title **Last 72 hours**.
-
-### Sheet 7 · Busiest days of the year
-
-Data source `Day ranking`, filter `volume_rank` ≤ 10. Rows: `reference_date` sorted by `volume_rank`; bars `total_count`; highlight `is_reference_date` in orange; label `calendar_event`. Title **Busiest days of the year**.
-
-### Layout
-
-| Row | Content |
+| Situation | What the report shows |
 |---|---|
-| Top | Title (`report_title`) and Sheet 1 |
-| Middle, wide | Sheet 4 (month vs last year), the largest area |
-| Middle, right | Sheet 2 and Sheet 3 |
-| Bottom | Sheet 5, Sheet 6, Sheet 7 |
+| Normal day | Everything filled; the reference date is the last published day. |
+| A top-5 day, holiday, or retail event | The day's label above its bar (see above). |
+| Decline rate above the rule in effect | `report_title` ends with "Possible authorization issue"; the decline-rate KPI shows the value against the limit (70%, 60% from 2027-02-01). The data is published; the alert email goes out. |
+| Day not published (rejected, waiting for review, missing) | The report stays on the last published day. A day inside the window without data shows a gap, never a zero; the 72-hour curve shows "Not published" for that day. |
+| Missing hour in a published day | A gap in the 72-hour curve (`is_missing_hour`). |
+| Month without data a year earlier (2026 months) | No last-year line, no projection, empty month block values. |
+| Seasonal window | The banner and colors of the theme (next section). |
+
+### Refreshing and changing the data source
+
+The workbook reads the extract by path. A refresh replaces the same file, so nothing in the workbook changes: reopen it or use **Data → Refresh**. To point it at another environment's extract (for example production), keep the same file name and schema and change only the folder (Data → Edit data source → the `.hyper` file); the fields, formats, and colors stay because the columns keep their names.
 
 ## Seasonal themes
 
@@ -303,17 +261,27 @@ cybermonday, mothersday, easter, valentinesday) picks the theme: Auto follows
 banner files are `tableau/banners/CAP_banner_{top,bottom}[_<theme>].png`
 (outside Git), and each theme has its own chart palette:
 
-| Theme | Main series | Comparison | Accent |
-|---|---|---|---|
-| normal | `#1b3f66` | `#9aa3ae` | `#ee8a2a` |
-| christmas | `#12366b` | `#9fb6d4` | `#3f8fd8` |
-| blackfriday | `#1c1e22` | `#9aa1ab` | `#1fae62` |
-| cybermonday | `#1f6fb2` | `#a9cbe6` | `#1aa3d9` |
-| mothersday | `#4a2386` | `#c3b4dc` | `#9b6ae0` |
-| easter | `#7a5c0c` | `#d8cfa6` | `#d9a514` |
-| valentinesday | `#8e1c52` | `#e2b3c9` | `#e0457f` |
+| Theme | Main series | Accent | Comparison | Gray text |
+|---|---|---|---|---|
+| normal | `#1b3f66` | `#ee8a2a` | `#9aa3ae` | `#5b6672` |
+| christmas | `#12366b` | `#3f8fd8` | `#a9bdd6` | `#5d7392` |
+| blackfriday | `#1c1e22` | `#1fae62` | `#a3a9b1` | `#5d636b` |
+| cybermonday | `#1f6fb2` | `#17a6d6` | `#b3cde3` | `#5b7891` |
+| mothersday | `#4a2386` | `#9b6ae0` | `#c3b4dc` | `#6c5a86` |
+| easter | `#7a5c0c` | `#d9a514` | `#d8cfa6` | `#7f7560` |
+| valentinesday | `#8e1c52` | `#e0457f` | `#e2b3c9` | `#7f5a6c` |
+
+The accent replaces the normal theme's orange everywhere: declined bars, the ★ highlights, the KPI values, the projection, and the column headers. Green `#00B050` and red `#C00000` mark up and down changes in every theme.
+
+### How the workbook switches themes
+
+Tableau cannot color a title, a header, or a fixed mark from a parameter, so the workbook holds one copy per theme of every block with theme colors (text zones and sheets named `<sheet> <theme>`, such as `Header christmas`), all in the same position. Dynamic zone visibility shows only the copies of the active theme (`Show <theme>` fields); chart series follow the theme through per-theme measures on `Measure Names`.
+
+**Edit only the normal theme.** The copies are regenerated from the normal blocks by a helper script kept with the workbook (outside Git, like the workbook): it copies the text, fonts, position, and size, swaps the palette colors, gives the theme banners the normal banners' size, and repeats the pie-label positions for each theme. Close Tableau before running it and keep a backup of the workbook.
 
 ## Pipeline Health dashboard
+
+*Planned: not built yet. This is the specification for the next stage.*
 
 Size: **Fixed, 1600 × 1000**. Title **Pipeline health**.
 
@@ -363,31 +331,31 @@ Data source `Pipeline days`. Columns `calendar_date`, Rows `load_duration_second
 
 After building the dashboards, compare these figures with the database. Each command reads only Gold as `tableau_reader`.
 
-**Summary of the reference day** (Sheet 1):
+**Summary of the reference day** (Authorization summary):
 
 ```bash
 psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT reference_date, total_count, year_to_date_volume_rank, peak_hour_label, peak_hour_count, month_to_date_count, year_to_date_count, year_busiest_day, year_busiest_day_count, round(decline_rate * 100, 1) AS decline_pct, decline_rule_version FROM rpt_report_context"
 ```
 
-**Black Friday 2026** (2026-11-27) and its weekend, Cyber Monday (Sheet 4 for November, Sheet 7):
+**Black Friday 2026** (2026-11-27) and its weekend, Cyber Monday (day highlights; set the reference date in November to see them in the month view):
 
 ```bash
 psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT reference_date, weekday_name, calendar_event, total_count, volume_rank, authorized_amount_brl FROM rpt_day_ranking WHERE calendar_event IS NOT NULL ORDER BY reference_date"
 ```
 
-**Month to date and projection** (Sheet 4 header):
+**Month to date and projection** (month block):
 
 ```bash
 psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT * FROM rpt_month_summary"
 ```
 
-**Day detail totals** (Sheet 5 grand total):
+**Day detail totals** (blue section and KPIs):
 
 ```bash
 psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT brand, sum(total_count) AS total, sum(authorized_amount_brl) AS authorized_brl, round(sum(authorized_amount_brl) / nullif(sum(approved_count), 0), 2) AS average_ticket FROM rpt_day_detail WHERE is_reference_date GROUP BY ROLLUP (brand) ORDER BY brand"
 ```
 
-**Pipeline status** (Sheet 8 and Sheet 9):
+**Pipeline status** (Pipeline Health, when built):
 
 ```bash
 psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT status_group, pipeline_status, count(*) FROM rpt_pipeline_days GROUP BY 1, 2 ORDER BY 1, 2"

@@ -8,7 +8,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
-from control_panel import rules
+from control_panel import rules, tableau
 from control_panel.app import create_app
 from control_panel.batches import BatchSender, render_batch
 from control_panel.config import REPOSITORY, Settings, TargetNotAllowed
@@ -234,14 +234,22 @@ class PanelAppTest(PanelTestCase):
         super().setUp()
         self.run = FakeSystemctl()
         self.post = RecordingPost()
+        self.opened = []
         app = create_app(
             self.settings,
             services=ServiceManager(run=self.run, probe=lambda port: True),
             sender=BatchSender(self.settings, post=self.post),
             recent_reader=lambda settings: [{"batch_id": "authorizations-2026-12-31"}],
+            open_workbook=self.fake_open,
         )
         self.client = self.enterContext(TestClient(app))
         self.headers = {"X-Control-Panel": "1"}
+
+    def fake_open(self, workbook):
+        if not workbook.is_file():
+            raise tableau.TableauUnavailable("missing")
+        self.opened.append(workbook)
+        return "C:\\workbook.twb"
 
     def test_pages_and_reads(self):
         page = self.client.get("/")
@@ -270,6 +278,37 @@ class PanelAppTest(PanelTestCase):
         self.assertEqual(
             self.client.post("/api/services/nope/restart", headers=self.headers).status_code, 404
         )
+
+    def test_tableau_status_and_open(self):
+        state = self.client.get("/api/tableau").json()
+        self.assertFalse(state["workbook"]["exists"])
+        self.assertEqual(self.client.post("/api/tableau/open", headers=self.headers).status_code, 502)
+        workbook = self.root / "tableau" / "card-authorizations-daily-themes.twb"
+        workbook.parent.mkdir()
+        workbook.write_text("<workbook />")
+        self.assertTrue(self.client.get("/api/tableau").json()["workbook"]["exists"])
+        self.assertEqual(self.client.post("/api/tableau/open").status_code, 403)
+        response = self.client.post("/api/tableau/open", headers=self.headers)
+        self.assertEqual(response.json(), {"opened": "C:\\workbook.twb"})
+        self.assertEqual(self.opened, [workbook])
+
+    def test_open_workbook_hands_it_to_windows(self):
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "C:\\Projetos\\x.twb\n", "")
+
+        workbook = self.root / "x.twb"
+        workbook.write_text("<workbook />")
+        self.assertEqual(tableau.open_workbook(workbook, run=run), "C:\\Projetos\\x.twb")
+        self.assertEqual(calls[-1], ["cmd.exe", "/c", "start", "", "C:\\Projetos\\x.twb"])
+
+        def missing(args, **kwargs):
+            raise FileNotFoundError(args[0])
+
+        with self.assertRaises(tableau.TableauUnavailable):
+            tableau.open_workbook(workbook, run=missing)
 
     def test_unknown_host_is_refused(self):
         response = self.client.get("/api/overview", headers={"Host": "evil.example:8090"})

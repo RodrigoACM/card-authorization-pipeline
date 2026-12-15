@@ -263,7 +263,7 @@
     <div class="card step o"><h3><span class="n">6</span>Quality gate</h3><p>Decides the batch's fate: <b class="blue">accepted</b>, <b class="orange">pending review</b> (volume ≤ 30% of a comparable day) or <b style="color:var(--bad)">rejected</b>. The decision is audited.</p><div class="where">audit.batch_quality_results</div></div>
     <div class="card step o"><h3><span class="n">7</span>Human review</h3><p>Low volume may be real or a partial extract, so a person approves or rejects it in the Airflow UI. Only an approved batch moves on.</p><div class="where">HITLOperator · audit.batch_reviews</div></div>
     <div class="card step"><h3><span class="n">8</span>Gold publication</h3><p>dbt builds the star schema and the report views from accepted batches only. The decline rate is compared with the rule in effect on that date (70%, then 60% from Feb 2027).</p><div class="where">dbt build --select tag:gold · audit.batch_publications</div></div>
-    <div class="card step"><h3><span class="n">9</span>Tableau</h3><p>Opens a Hyper extract that the pipeline rebuilds from the <code>gold</code> views after every run: the Daily Authorizations report and the Pipeline Health dashboard.</p><div class="where">tableau/data/card_authorizations.hyper</div></div>
+    <div class="card step"><h3><span class="n">9</span>Tableau</h3><p>Opens a Hyper extract that the pipeline rebuilds from the <code>gold</code> views after every run: the Daily Authorizations report, with the year's top-5 days, holidays and events marked and a seasonal theme chosen by date. Pipeline Health comes next.</p><div class="where">tableau/data/card_authorizations.hyper</div></div>
   </div>
 </section>
 
@@ -378,7 +378,7 @@
     <div class="layer" style="border-color:rgba(61,214,198,.5)"><b style="color:var(--teal)">Reference</b><span>Seeds: calendar, codes, brands, variants, alert rules.</span></div>
     <div class="layer" style="border-color:rgba(195,206,227,.5)"><b style="color:var(--silver)">Silver</b><span>Clean, typed, checked. Bad batches go to quarantine.</span></div>
     <div class="layer" style="border-color:rgba(242,193,78,.55)"><b style="color:var(--gold)">Gold</b><span>Star schema + report and health views. Accepted batches only.</span></div>
-    <div class="layer" style="border-color:rgba(167,139,250,.6)"><b style="color:var(--violet)">Tableau</b><span>Two dashboards over <code>gold</code>, read-only.</span></div>
+    <div class="layer" style="border-color:rgba(167,139,250,.6)"><b style="color:var(--violet)">Tableau</b><span>Daily Authorizations over a Hyper extract of <code>gold</code>, read-only. Pipeline Health next.</span></div>
   </div>
   <p class="lead">Model-level lineage, built from every <code>ref()</code> and <code>source()</code> in the project. <b class="blue">Hover or click a box</b>: its ancestors light up in blue and everything that depends on it in orange.</p>
   <div class="card glow-blue stage lineage-wrap">
@@ -481,7 +481,7 @@ const flowNodes = [
   { id: "gate", num: 6, x: 1320, y: 300, w: 250, h: 118, kind: "action", title: "Quality gate", tech: "evaluate_quality", lines: ["accepted · pending_review", "· rejected  (audited)"] },
   { id: "review", num: 7, x: 1000, y: 470, w: 270, h: 118, kind: "human", title: "Human review", tech: "Airflow UI · HITL", lines: ["Low volume: a person", "approves or rejects"] },
   { id: "gold", num: 8, x: 650, y: 300, w: 290, h: 118, kind: "data", title: "Gold publication (dbt)", tech: "gold · tag:gold", lines: ["Star schema + report views", "Decline rate vs rule in effect"] },
-  { id: "tableau", num: 9, x: 30, y: 300, w: 270, h: 118, kind: "report", title: "Tableau", tech: "Hyper extract, refreshed by the DAG", lines: ["Daily Authorizations", "Pipeline Health"] },
+  { id: "tableau", num: 9, x: 30, y: 300, w: 270, h: 118, kind: "report", title: "Tableau", tech: "Hyper extract, refreshed by the DAG", lines: ["Daily Authorizations", "7 seasonal themes"] },
   { id: "rejected", x: 1340, y: 500, w: 230, h: 90, kind: "alert", title: "Not published", tech: "rejected", lines: ["Previous day stays live"] },
   { id: "mail", x: 340, y: 470, w: 250, h: 118, kind: "mail", title: "Test inbox", tech: "Mailpit · :8025", lines: ["Rejected · Pending review", "Anomaly · Permanent failure"] },
 ];
@@ -519,7 +519,7 @@ const STORY = [
   { nodes: ["gate", "review", "mail"], edges: ["e-gate-review", "e-review-mail"], text: "<b>7 · Low volume?</b> It might be real or a partial extract, so a person decides in the Airflow UI. A “Pending review” email links straight to the decision." },
   { nodes: ["gate", "review", "gold"], edges: ["e-gate-gold", "e-review-gold"], text: "<b>8 · Gold publication.</b> Accepted (or approved) batches only. dbt rebuilds the star schema and report views and compares the decline rate with the rule in effect on that date." },
   { nodes: ["gold", "mail"], edges: ["e-gold-mail"], text: "<b>Decline spike?</b> Valid data is still published, with “Possible authorization issue” in the report title and an “Operational anomaly published” email." },
-  { nodes: ["gold", "tableau"], edges: ["e-gold-tableau"], text: "<b>9 · Tableau.</b> Opens a Hyper extract that the DAG rebuilds from the gold views at the end of every run: the Daily Authorizations report and the Pipeline Health dashboard." },
+  { nodes: ["gold", "tableau"], edges: ["e-gold-tableau"], text: "<b>9 · Tableau.</b> Opens a Hyper extract that the DAG rebuilds from the gold views at the end of every run. The Daily Authorizations report marks the year's top-5 days, holidays and retail events, and switches banner and colors for the seasonal theme of the day." },
 ];
 let storyIndex = -1, storyTimer = null;
 function showStory(i) {
@@ -638,8 +638,8 @@ const LIN = [
   ["rpt_month_summary", 9, "view", "Month totals, actual plus projected, against last year.", ["rpt_month_daily"]],
   ["rpt_daily_report_hours", 9, "view", "Tableau: the hourly side of the daily report (72 hours by brand and variant).", ["fct_daily_authorizations", "rpt_hourly_72h", "rpt_report_context"]],
   ["rpt_daily_report", 10, "view", "Tableau: the daily report in one wide table, one row per day, with a flag for each chart.", ["dim_date", "fct_daily_authorizations", "rpt_month_daily", "rpt_month_summary", "rpt_report_context"]],
-  ["Daily Authorizations", 11, "tableau", "Tableau dashboard: last 10 days, month vs last year with projection, day detail, 72-hour curve, summary. One data source: two related views.", ["rpt_daily_report", "rpt_daily_report_hours"]],
-  ["Pipeline Health", 11, "tableau", "Tableau dashboard: status tiles and calendar, quarantine, reviews, decline alerts, events.", ["rpt_pipeline_days", "rpt_pipeline_events", "rpt_pipeline_quarantine"]],
+  ["Daily Authorizations", 11, "tableau", "Tableau dashboard: last 10 days with top-5 days and events, month vs last year with projection, reference day by brand and product, 72-hour curve, summary; seasonal themes. One data source: two related views in a Hyper extract.", ["rpt_daily_report", "rpt_daily_report_hours"]],
+  ["Pipeline Health", 11, "tableau", "Planned Tableau dashboard (next stage): status tiles and calendar, quarantine, reviews, decline alerts, events.", ["rpt_pipeline_days", "rpt_pipeline_events", "rpt_pipeline_quarantine"]],
 ];
 const KIND = {
   source: { c: "#d39563", label: "SOURCE" }, seed: { c: "#3dd6c6", label: "SEED" },
@@ -801,14 +801,14 @@ const TOOLS = [
   { label: "Mailpit test inbox", url: "http://127.0.0.1:8025", what: "Every email the pipeline sends" },
   { label: "Ingestion API docs", url: "http://127.0.0.1:8000/docs", what: "The batch contract and endpoint" },
   { label: "GitHub repository", url: "", what: "Code, PRs and CI runs" },
-  { label: "Tableau", url: "", what: "Daily Authorizations · Pipeline Health" },
+  { label: "Tableau", url: "/", what: "Daily Authorizations · opens from the control panel's Tableau tile" },
 ];
 function renderTools(fromApi = []) {
   const urls = Object.fromEntries(fromApi.map((l) => [l.label, l.url]));
   document.getElementById("tool-links").innerHTML = TOOLS.map((t) => {
     const url = urls[t.label] ?? t.url;
     return url
-      ? `<a class="link" href="${esc(url)}" target="_blank" rel="noopener"><b>${esc(t.label)}</b><small>${esc(t.what)}</small><span>${esc(url.replace(/^https?:\/\//, ""))}</span></a>`
+      ? `<a class="link" href="${esc(url)}" target="_blank" rel="noopener"><b>${esc(t.label)}</b><small>${esc(t.what)}</small><span>${esc(url === "/" ? "127.0.0.1:8090 · control panel" : url.replace(/^https?:\/\//, ""))}</span></a>`
       : `<div class="link" style="opacity:.55"><b>${esc(t.label)}</b><small>${esc(t.what)}</small><span>not set</span></div>`;
   }).join("");
 }
