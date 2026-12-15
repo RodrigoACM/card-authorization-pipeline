@@ -55,6 +55,7 @@ select
     days.is_holiday,
     days.holiday_name,
     days.calendar_event,
+    days.seasonal_theme,
 
     -- Flags that select each chart's rows.
     days.calendar_date = context.reference_date as is_reference_date,
@@ -113,6 +114,11 @@ select
     -- One-row summary, repeated on every row for the header tiles.
     context.reference_date as report_reference_date,
     context.report_title,
+    (
+        select reference_day.seasonal_theme
+        from {{ ref('dim_date') }} as reference_day
+        where reference_day.calendar_date = context.reference_date
+    ) as report_theme,
     context.total_count as report_total_count,
     context.year_to_date_volume_rank as report_year_rank,
     context.peak_hour_label as report_peak_hour_label,

@@ -15,8 +15,9 @@ All data is fictional. The workbook (`.twb`, `.twbx`), extracts (`.hyper`), and 
 4. [Data sources and fields](#data-sources-and-fields)
 5. [Calculated fields](#calculated-fields)
 6. [Daily Authorizations dashboard](#daily-authorizations-dashboard)
-7. [Pipeline Health dashboard](#pipeline-health-dashboard)
-8. [Checking the numbers against the database](#checking-the-numbers-against-the-database)
+7. [Seasonal themes](#seasonal-themes)
+8. [Pipeline Health dashboard](#pipeline-health-dashboard)
+9. [Checking the numbers against the database](#checking-the-numbers-against-the-database)
 
 ## Read-only login
 
@@ -275,6 +276,42 @@ Data source `Day ranking`, filter `volume_rank` ≤ 10. Rows: `reference_date` s
 | Middle, wide | Sheet 4 (month vs last year), the largest area |
 | Middle, right | Sheet 2 and Sheet 3 |
 | Bottom | Sheet 5, Sheet 6, Sheet 7 |
+
+## Seasonal themes
+
+The report changes its banner pair and its chart colors for the retail events.
+`silver.calendar_days.seasonal_theme` (also in `gold.dim_date`) holds the theme
+of each day, and `gold.rpt_daily_report.report_theme` repeats the theme of the
+reference date on every row, so the extract carries it to Tableau.
+
+| Theme | Window |
+|---|---|
+| `valentinesday` | February 7 to 14 |
+| `easter` | Palm Sunday to Easter Sunday (computed, no seed) |
+| `mothersday` | 7 days before the second Sunday of May, through that Sunday |
+| `blackfriday` | 7 days before Black Friday, through the Sunday after it |
+| `cybermonday` | the Monday after Black Friday |
+| `christmas` | December 18 to 25 |
+| `normal` | every other day |
+
+`dbt/tests/assert_seasonal_theme_windows.sql` checks the window edges on 2026
+dates.
+
+In the workbook, the `Theme` parameter (Auto, normal, christmas, blackfriday,
+cybermonday, mothersday, easter, valentinesday) picks the theme: Auto follows
+`report_theme`, any other value forces that theme for a demonstration. The
+banner files are `tableau/banners/CAP_banner_{top,bottom}[_<theme>].png`
+(outside Git), and each theme has its own chart palette:
+
+| Theme | Main series | Comparison | Accent |
+|---|---|---|---|
+| normal | `#1b3f66` | `#9aa3ae` | `#ee8a2a` |
+| christmas | `#12366b` | `#9fb6d4` | `#3f8fd8` |
+| blackfriday | `#1c1e22` | `#9aa1ab` | `#1fae62` |
+| cybermonday | `#1f6fb2` | `#a9cbe6` | `#1aa3d9` |
+| mothersday | `#4a2386` | `#c3b4dc` | `#9b6ae0` |
+| easter | `#7a5c0c` | `#d8cfa6` | `#d9a514` |
+| valentinesday | `#8e1c52` | `#e2b3c9` | `#e0457f` |
 
 ## Pipeline Health dashboard
 
