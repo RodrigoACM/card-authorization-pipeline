@@ -269,9 +269,34 @@ class GoldPostgresTest(unittest.TestCase):
         projected = month_to_date + sum(row[9] for day, row in rows.items() if day > REFERENCE_DATE)
         self.assertEqual(summary, (
             "February 2027", 10, month_to_date,
-            sum(v for d, v in february_2026.items() if d.day <= 10), sum(february_2026.values()),
+            # Like for like: the rejected 9th and the undecided 3rd are left out of last year too.
+            sum(v for d, v in february_2026.items() if d.day <= 10 and d.day not in (3, 9)),
+            sum(february_2026.values()),
             projected, 2,
         ))
+
+    def test_daily_report_is_one_wide_table_for_tableau(self):
+        rows = {r[0]: r[1:] for r in self.query(
+            """
+            SELECT calendar_date, is_recent_day, is_comparison_day, is_reference_month, is_published,
+                   total_count, previous_year_total_count, projected_total_count, report_reference_date,
+                   report_month_to_date_count, report_previous_year_month_to_date_count
+            FROM gold.rpt_daily_report
+            """
+        )}
+        self.assertEqual(min(rows), date(2026, 1, 1))
+        self.assertEqual(max(rows), date(2027, 2, 28))
+        self.assertEqual(sorted(d for d, r in rows.items() if r[0]), days(date(2027, 2, 1), REFERENCE_DATE))
+        self.assertEqual(sorted(d for d, r in rows.items() if r[1]), days(date(2027, 2, 8), REFERENCE_DATE))
+        self.assertEqual(sum(1 for r in rows.values() if r[2]), 28)
+        self.assertEqual({r[7] for r in rows.values()}, {REFERENCE_DATE})
+        self.assertIsNone(rows[date(2027, 2, 9)][4])  # Rejected: null, never zero.
+        self.assertEqual(rows[date(2027, 2, 5)][5], self.batches[date(2026, 2, 5)]["authorization_count"])
+        month = dict(self.query("SELECT calendar_date, projected_total_count FROM gold.rpt_month_daily"))
+        self.assertEqual({d: r[6] for d, r in rows.items() if r[2]}, month)
+        published = [r for d, r in rows.items() if r[2] and r[3] and d <= REFERENCE_DATE]
+        self.assertEqual(rows[REFERENCE_DATE][8], sum(r[4] for r in published))
+        self.assertEqual(rows[REFERENCE_DATE][9], sum(r[5] for r in published))
 
     def test_day_detail_by_brand_and_variant(self):
         rows = self.query(
@@ -338,6 +363,31 @@ class GoldPostgresTest(unittest.TestCase):
         )
         self.assertTrue(all(row[2] > 0 for row in rows if not row[1]))
 
+    def test_daily_report_hours_relate_to_the_day_table_without_name_clashes(self):
+        hour_columns = {r[0] for r in self.query(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'gold' AND table_name = 'rpt_daily_report_hours'"
+        )}
+        day_columns = {r[0] for r in self.query(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'gold' AND table_name = 'rpt_daily_report'"
+        )}
+        self.assertEqual(hour_columns & day_columns, set())
+        rows = self.query(
+            """
+            SELECT h.hour_date, sum(h.hour_total_count), d.total_count, bool_or(h.is_reference_date_hour)
+            FROM gold.rpt_daily_report_hours AS h
+            JOIN gold.rpt_daily_report AS d ON d.calendar_date = h.hour_date
+            GROUP BY h.hour_date, d.total_count ORDER BY h.hour_date
+            """
+        )
+        self.assertEqual([r[0] for r in rows], days(date(2027, 2, 8), REFERENCE_DATE))
+        self.assertEqual([r[3] for r in rows], [False, False, True])
+        # The rejected 9th has no hours and no day total: missing, never zero.
+        self.assertEqual((rows[1][1], rows[1][2]), (None, None))
+        for row in (rows[0], rows[2]):
+            self.assertEqual(row[1], row[2])
+
     def test_day_ranking_covers_the_reference_year(self):
         rows = self.query(
             "SELECT reference_date, total_count, volume_rank, is_reference_date "
@@ -347,6 +397,117 @@ class GoldPostgresTest(unittest.TestCase):
         self.assertEqual(len(rows), 9)  # 2027-01-31 and eight published February days.
         self.assertEqual(rows[0][1], max(row[1] for row in rows))
         self.assertEqual([row[0] for row in rows if row[3]], [REFERENCE_DATE])
+
+    def test_pipeline_health_shows_where_each_day_stands(self):
+        status = dict(self.query("SELECT calendar_date, pipeline_status FROM gold.rpt_pipeline_days"))
+        self.assertEqual(min(status), date(2026, 2, 1))
+        self.assertEqual(max(status), REFERENCE_DATE)
+        self.assertEqual(status[date(2027, 2, 1)], "published")
+        self.assertEqual(status[REFERENCE_DATE], "published_with_alert")
+        self.assertEqual(status[date(2027, 2, 9)], "rejected")
+        self.assertEqual(status[self.undecided], "awaiting_decision")
+        self.assertEqual(status[date(2026, 3, 15)], "no_batch")
+        published = {row[0] for row in self.query("SELECT reference_date FROM gold.fct_daily_authorizations")}
+        self.assertEqual(
+            {day for day, value in status.items() if value.startswith("published")}, published
+        )
+        reasons, group = self.conn.execute(
+            "SELECT rejection_reasons, status_group FROM gold.rpt_pipeline_days WHERE calendar_date = %s",
+            (date(2027, 2, 9),),
+        ).fetchone()
+        self.assertTrue(reasons)
+        self.assertEqual(group, "Blocked")
+
+    def test_pipeline_events_and_quarantine_explain_the_rejected_day(self):
+        rejected = self.batches[date(2027, 2, 9)]["batch_id"]
+        events = self.query(
+            "SELECT event_type, outcome, severity FROM gold.rpt_pipeline_events WHERE batch_id = %s",
+            (rejected,),
+        )
+        self.assertIn(("bronze_load", "loaded", "ok"), events)
+        self.assertIn(("quality_decision", "rejected", "error"), events)
+        quarantine = self.query(
+            "SELECT quarantine_reason, row_count, batch_quarantined_row_count "
+            "FROM gold.rpt_pipeline_quarantine WHERE batch_id = %s",
+            (rejected,),
+        )
+        self.assertIn("approved_zero_amount", {row[0] for row in quarantine})
+        silver_rows = self.conn.execute(
+            "SELECT quarantined_row_count FROM silver.batch_quality WHERE batch_id = %s", (rejected,)
+        ).fetchone()[0]
+        self.assertTrue(all(row[2] == silver_rows and row[1] <= silver_rows for row in quarantine))
+        self.assertEqual(
+            self.query(
+                "SELECT DISTINCT batch_id FROM gold.rpt_pipeline_quarantine"
+            ),
+            [(rejected,)],
+        )
+
+    def test_tableau_reader_reads_gold_only(self):
+        import psycopg
+
+        def as_tableau(sql):
+            self.conn.execute("SET ROLE tableau_reader")
+            try:
+                return self.conn.execute(sql).fetchall()
+            finally:
+                self.conn.execute("RESET ROLE")
+
+        for view in ("rpt_report_context", "rpt_month_daily", "rpt_pipeline_days", "rpt_pipeline_events"):
+            self.assertTrue(as_tableau(f"SELECT count(*) FROM gold.{view}")[0][0] > 0, view)
+        for table in ("silver.authorizations", "audit.batch_loads", "bronze.authorization_records",
+                      "reference.alert_rules"):
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege, msg=table):
+                as_tableau(f"SELECT 1 FROM {table} LIMIT 1")
+        with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+            as_tableau("DELETE FROM gold.fct_daily_authorizations")
+        settings = dict(self.query(
+            "SELECT lower(split_part(setting, '=', 1)), split_part(setting, '=', 2) "
+            "FROM pg_db_role_setting AS s JOIN pg_roles AS r ON r.oid = s.setrole, "
+            "unnest(s.setconfig) AS setting "
+            "WHERE r.rolname = 'tableau_reader' AND s.setdatabase = "
+            "(SELECT oid FROM pg_database WHERE datname = current_database())"
+        ))
+        self.assertEqual(settings["default_transaction_read_only"], "on")
+        self.assertEqual(settings["timezone"], "America/Sao_Paulo")
+
+    def test_tableau_extract_has_every_view_and_unique_field_names(self):
+        try:
+            from tableauhyperapi import Connection, HyperProcess, Telemetry
+        except ImportError:
+            self.skipTest("tableauhyperapi is not installed")
+        import tempfile
+        from pathlib import Path
+
+        from tableau_extract import TABLES, build_extract, extract_names
+
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "card_authorizations.hyper"
+            counts = build_extract(self.conn, output)
+            self.assertEqual(set(counts), {t.view for t in TABLES})
+            self.assertEqual(list(Path(folder).glob(".building-*")), [])
+            with HyperProcess(Telemetry.DO_NOT_SEND_USAGE_DATA_TO_TABLEAU,
+                              parameters={"log_dir": folder}) as hyper, \
+                    Connection(hyper.endpoint, str(output)) as hyper_conn:
+                for view, count in counts.items():
+                    self.assertEqual(count, self.query(f"SELECT count(*) FROM gold.{view}")[0][0], view)
+                    self.assertEqual(hyper_conn.execute_scalar_query(
+                        f'SELECT count(*) FROM "Extract"."{view}"'), count, view)
+                self.assertEqual(
+                    hyper_conn.execute_scalar_query(
+                        'SELECT total_count FROM "Extract".rpt_daily_report WHERE is_reference_date'),
+                    self.batches[REFERENCE_DATE]["authorization_count"],
+                )
+                # The rejected day stays null, never zero, in the extract too.
+                self.assertIsNone(hyper_conn.execute_scalar_query(
+                    'SELECT total_count FROM "Extract".rpt_daily_report '
+                    "WHERE calendar_date = DATE '2027-02-09'"))
+        names = extract_names(self.conn)
+        for main, related in (("rpt_daily_report", ["rpt_daily_report_hours"]),
+                              ("rpt_pipeline_days", ["rpt_pipeline_events", "rpt_pipeline_quarantine"])):
+            fields = [name for view in [main, *related] for _, name, _ in names[view]]
+            self.assertEqual(len(fields), len(set(fields)), main)
+        self.assertIn("event_batch_id", [name for _, name, _ in names["rpt_pipeline_events"]])
 
     def test_publication_is_audited_and_the_alert_is_emailed_once(self):
         from publication import NotPublished, read_publication, record_publication

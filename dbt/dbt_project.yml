@@ -80,8 +80,17 @@ models:
       +schema: gold
       +materialized: table
       +tags: ["gold"]
+      # Tableau reads gold as tableau_reader (migration 006). dbt grants it
+      # again on every rebuild, so access survives each publication.
+      +grants:
+        select: ["tableau_reader"]
       reporting:
         +materialized: view
+      # Pipeline health for Tableau: live views over the audit tables, so a
+      # rejected or pending batch shows up without a new publication.
+      health:
+        +materialized: view
+        +tags: ["health"]
 
 data_tests:
   card_authorizations:

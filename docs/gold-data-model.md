@@ -154,6 +154,18 @@ The views follow the daily report ("Diário"). Every view is anchored on `rpt_re
 | `gold.rpt_day_ranking` | Day of the reference year | Rank by total volume and by authorized amount, up to the reference date. |
 | `gold.rpt_daily_summary` | Published day | History with calendar attributes and the rule applied, for trends and pipeline health. |
 
+### Pipeline-health views
+
+Live views over the audit tables for the Pipeline Health dashboard. They read `audit` with their owner's privileges, so Tableau sees them without access to `audit`, and a rejected or held batch shows up without a new publication. Their dbt tests warn instead of failing, so a monitoring view never blocks the publication of valid data.
+
+| View | Grain | For |
+|---|---|---|
+| `gold.rpt_pipeline_days` | Calendar day, from the first to the last day the pipeline has seen | Latest load, quality decision, review, publication, and arrival check of each day, with `pipeline_status` and `status_group` (Published, Published with alert, Waiting, Blocked, No data). |
+| `gold.rpt_pipeline_events` | Audit event | Bronze loads, quality decisions, reviews, publications, and arrival checks, with severity `ok`, `warning`, or `error`. |
+| `gold.rpt_pipeline_quarantine` | Batch × quarantine reason | Quarantined records of the batches that are invalid in the current Silver build. |
+
+Tableau connects as `tableau_reader` (migration 006), which can read `gold` only. See [Tableau dashboards](tableau.md) for the dashboards, the fields, and the build guide.
+
 Brands appear together and side by side: filter or group on `brand` and `card_variant_label`. There are no acquirer or business-segment dimensions.
 
 ### Month view and projection
@@ -189,6 +201,6 @@ The generator's `high_declines` scenario produces about 65% declines, so the sam
 
 ## Tests
 
-dbt (`tag:gold`, severity `error`): unique grain and relationships to every dimension, counts and amounts by status adding up, the weighted ticket, one rule per published day, `assert_gold_reconciles_with_silver`, `assert_gold_publishes_only_accepted_loads`, `assert_reporting_grids_are_complete` (10 days, 72 hours for every brand and variant, every day of the month), and `assert_report_summary_figures`: month and year to date equal the sum of the days, the peak hour holds the day's largest hour, the reference day's rank matches the ranking, the year's busiest day is the ranking's maximum, and the projected month equals the month to date plus the projections. The month view also checks that a projection appears only after the reference date.
+dbt (`tag:gold`, severity `error`): unique grain and relationships to every dimension, counts and amounts by status adding up, the weighted ticket, one rule per published day, `assert_gold_reconciles_with_silver`, `assert_gold_publishes_only_accepted_loads`, `assert_reporting_grids_are_complete` (10 days, 72 hours for every brand and variant, every day of the month), and `assert_pipeline_health_matches_gold` (warn), and `assert_report_summary_figures`: month and year to date equal the sum of the days, the peak hour holds the day's largest hour, the reference day's rank matches the ranking, the year's busiest day is the ranking's maximum, and the projected month equals the month to date plus the projections. The month view also checks that a projection appears only after the reference date.
 
 `test_gold.py` (PostgreSQL part, as in CI) loads all of February 2026 and February 1–10, 2027, with a 65% spike on 2026-05-09, 2027-01-31, and 2027-02-10, a rejected day, and a day without a decision. It checks that only accepted loads are published, that v1 applies through 2027-01-31 and v2 from 2027-02-01, the report title, the moving average and previous-week comparison, the month view and its projection (same weekday, and Carnival projected from last year's Sundays), the day detail, the summary figures, the 72-hour curve, the ranking, the publication audit, and that reprocessing 2026-05-09 keeps v1.

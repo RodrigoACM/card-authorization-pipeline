@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from generator import SCENARIOS
 
-from . import recent, rules
+from . import recent, rules, tableau
 from .batches import EXPECTED, BatchRequestError, BatchSender
 from .config import ALLOWED_DATABASE, Settings, TargetNotAllowed
 from .services import ServiceManager, UnknownService
@@ -45,7 +45,8 @@ def require_panel_header(request: Request) -> None:
 
 
 def create_app(settings: Settings | None = None, services: ServiceManager | None = None,
-               sender: BatchSender | None = None, recent_reader=recent.recent_batches) -> FastAPI:
+               sender: BatchSender | None = None, recent_reader=recent.recent_batches,
+               open_workbook=tableau.open_workbook) -> FastAPI:
     settings = settings or Settings.from_env()
     services = services or ServiceManager()
     sender = sender or BatchSender(settings)
@@ -72,6 +73,11 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
         # Always revalidate, so a pulled update shows on the next plain reload.
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/diagram", include_in_schema=False)
+    def diagram():
+        # How the pipeline works: flow, Airflow tasks, dbt lineage, and Git flow.
+        return FileResponse(STATIC / "diagram.html", headers={"Cache-Control": "no-cache"})
+
     @app.get("/favicon.svg", include_in_schema=False)
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
@@ -87,6 +93,7 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
             "scenarios": list(SCENARIOS),
             "expected": EXPECTED,
             "links": [
+                {"label": "How it works (diagram)", "url": "/diagram"},
                 {"label": "GitHub repository", "url": settings.github_url},
                 {"label": "Airflow", "url": "http://127.0.0.1:8080"},
                 {"label": "dbt docs and lineage", "url": "http://127.0.0.1:8081"},
@@ -95,6 +102,17 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
                 {"label": "Tableau", "url": settings.tableau_url},
             ],
         }
+
+    @app.get("/api/tableau")
+    def tableau_status():
+        return tableau.status(settings.tableau_workbook, settings.tableau_extract)
+
+    @app.post("/api/tableau/open", dependencies=write)
+    def tableau_open():
+        try:
+            return {"opened": open_workbook(settings.tableau_workbook)}
+        except tableau.TableauUnavailable as error:
+            raise HTTPException(status_code=502, detail=str(error)) from None
 
     @app.get("/api/services")
     def service_status():

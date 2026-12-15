@@ -8,7 +8,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
-from control_panel import rules
+from control_panel import rules, tableau
 from control_panel.app import create_app
 from control_panel.batches import BatchSender, render_batch
 from control_panel.config import REPOSITORY, Settings, TargetNotAllowed
@@ -234,19 +234,31 @@ class PanelAppTest(PanelTestCase):
         super().setUp()
         self.run = FakeSystemctl()
         self.post = RecordingPost()
+        self.opened = []
         app = create_app(
             self.settings,
             services=ServiceManager(run=self.run, probe=lambda port: True),
             sender=BatchSender(self.settings, post=self.post),
             recent_reader=lambda settings: [{"batch_id": "authorizations-2026-12-31"}],
+            open_workbook=self.fake_open,
         )
         self.client = self.enterContext(TestClient(app))
         self.headers = {"X-Control-Panel": "1"}
+
+    def fake_open(self, workbook):
+        if not workbook.is_file():
+            raise tableau.TableauUnavailable("missing")
+        self.opened.append(workbook)
+        return "C:\\workbook.twb"
 
     def test_pages_and_reads(self):
         page = self.client.get("/")
         self.assertIn("Control panel", page.text)
         self.assertEqual(page.headers["cache-control"], "no-cache")
+        self.assertIn('href="/diagram"', page.text)
+        diagram = self.client.get("/diagram")
+        self.assertIn("How the pipeline works", diagram.text)
+        self.assertEqual(diagram.headers["cache-control"], "no-cache")
         self.assertEqual(self.client.get("/api/services").headers["cache-control"], "no-store")
         self.assertEqual(self.client.get("/favicon.ico").headers["content-type"], "image/svg+xml")
         self.assertEqual(self.client.get("/api/overview").json()["database"], "autorizacoes_dev")
@@ -266,6 +278,37 @@ class PanelAppTest(PanelTestCase):
         self.assertEqual(
             self.client.post("/api/services/nope/restart", headers=self.headers).status_code, 404
         )
+
+    def test_tableau_status_and_open(self):
+        state = self.client.get("/api/tableau").json()
+        self.assertFalse(state["workbook"]["exists"])
+        self.assertEqual(self.client.post("/api/tableau/open", headers=self.headers).status_code, 502)
+        workbook = self.root / "tableau" / "card-authorizations-daily-themes.twb"
+        workbook.parent.mkdir()
+        workbook.write_text("<workbook />")
+        self.assertTrue(self.client.get("/api/tableau").json()["workbook"]["exists"])
+        self.assertEqual(self.client.post("/api/tableau/open").status_code, 403)
+        response = self.client.post("/api/tableau/open", headers=self.headers)
+        self.assertEqual(response.json(), {"opened": "C:\\workbook.twb"})
+        self.assertEqual(self.opened, [workbook])
+
+    def test_open_workbook_hands_it_to_windows(self):
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "C:\\Projetos\\x.twb\n", "")
+
+        workbook = self.root / "x.twb"
+        workbook.write_text("<workbook />")
+        self.assertEqual(tableau.open_workbook(workbook, run=run), "C:\\Projetos\\x.twb")
+        self.assertEqual(calls[-1], ["cmd.exe", "/c", "start", "", "C:\\Projetos\\x.twb"])
+
+        def missing(args, **kwargs):
+            raise FileNotFoundError(args[0])
+
+        with self.assertRaises(tableau.TableauUnavailable):
+            tableau.open_workbook(workbook, run=missing)
 
     def test_unknown_host_is_refused(self):
         response = self.client.get("/api/overview", headers={"Host": "evil.example:8090"})
@@ -300,3 +343,33 @@ class PanelAppTest(PanelTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiagramLineageTest(unittest.TestCase):
+    """The lineage on the diagram page must match the dbt project."""
+
+    def test_lineage_matches_every_ref_and_source(self):
+        import re
+
+        page = (REPOSITORY / "control_panel" / "static" / "diagram.html").read_text(encoding="utf-8")
+        entries = re.findall(r'^\s*\["([^"]+)", \d+, "(\w+)", "[^"]*", \[([^\]]*)\]\],', page, re.M)
+        drawn = {name: (kind, set(re.findall(r'"([^"]+)"', parents)))
+                 for name, kind, parents in entries}
+        models_dir = REPOSITORY / "dbt" / "models"
+        models = {path.stem: path for path in models_dir.rglob("*.sql")}
+        seeds = {path.stem for path in (REPOSITORY / "dbt" / "seeds").glob("*.csv")}
+        sources = set()
+        for name, path in models.items():
+            sql = path.read_text(encoding="utf-8")
+            refs = set(re.findall(r"ref\('([^']+)'\)", sql))
+            used_sources = set(re.findall(r"source\('[^']+', '([^']+)'\)", sql))
+            sources |= used_sources
+            self.assertIn(name, drawn, f"{name} is missing from the diagram lineage")
+            self.assertEqual(drawn[name][1], refs | used_sources, f"parents of {name}")
+        for name in seeds:
+            self.assertEqual(drawn.get(name, ("", None))[0], "seed", f"seed {name}")
+        for name in sources:
+            self.assertEqual(drawn.get(name, ("", None))[0], "source", f"source {name}")
+        known = set(models) | seeds | sources
+        extra = {name for name, (kind, _) in drawn.items() if kind != "tableau"} - known
+        self.assertEqual(extra, set(), "the diagram shows models that no longer exist")

@@ -27,6 +27,8 @@ select
     daily.average_ticket_brl,
     daily.hours_present,
     daily.missing_hours,
+    -- Tableau does not read PostgreSQL arrays.
+    array_to_string(daily.missing_hours, ', ') as missing_hours_label,
     daily.decline_rate_threshold,
     daily.decline_rule_version,
     daily.is_decline_alert,

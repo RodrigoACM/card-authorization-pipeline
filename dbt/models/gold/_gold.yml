@@ -147,6 +147,286 @@ models:
       - name: reference_date
         data_tests: [unique]
 
+  - name: rpt_daily_report
+    description: >
+      The daily report in one wide table for Tableau, one row per day from January 1 of the
+      previous year to the end of the reference month, with flags for each chart (recent days,
+      comparison days, reference month, reference year), the same day last year, the projection,
+      and the one-row summary repeated on every row.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "is_published = (total_count is not null)"
+      - expression_is_true:
+          arguments:
+            expression: "projected_total_count is null or (is_reference_month and calendar_date >= report_reference_date)"
+      - expression_is_true:
+          arguments:
+            expression: "not is_comparison_day or is_recent_day"
+    columns:
+      - name: calendar_date
+        description: "The day (one row per day, January 1 of the previous year to the end of the reference month)."
+        data_tests: [unique, not_null]
+      - name: calendar_year
+        description: "Year of calendar_date."
+      - name: calendar_month
+        description: "Month number of calendar_date."
+      - name: day_of_month
+        description: "Day of the month, the x axis of the month view."
+      - name: weekday_name
+        description: "Weekday in English (Monday ... Sunday)."
+      - name: day_label
+        description: "Day label for the 10-day chart, e.g. 'Sat - 30/01'."
+      - name: month_label
+        description: "Month and year label, e.g. 'January 2027'."
+      - name: is_holiday
+        description: "True on a national holiday of the holidays seed."
+      - name: holiday_name
+        description: "Holiday name, null on other days."
+      - name: calendar_event
+        description: "Retail event: christmas_eve, mothers_day_saturday, black_friday, black_friday_saturday, black_friday_sunday, cyber_monday; null otherwise."
+      - name: seasonal_theme
+        description: "Report theme of the day (normal, christmas, blackfriday, cybermonday, mothersday, easter, valentinesday)."
+      - name: is_reference_date
+        description: "True on the reference date: the last published day."
+      - name: is_elapsed
+        description: "True up to the reference date."
+      - name: is_recent_day
+        description: "True on the last 10 days up to the reference date (the 10-day chart)."
+      - name: is_comparison_day
+        description: "True on the last 3 days up to the reference date (compared with the same weekdays one week earlier)."
+      - name: is_reference_month
+        description: "True in the month of the reference date (the month view)."
+      - name: is_reference_year
+        description: "True from January 1 of the reference year to the reference date."
+      - name: is_published
+        description: "True when the day is in Gold. An unpublished day has null counts, never zeros."
+      - name: total_count
+        description: "Authorizations of the day."
+      - name: approved_count
+        description: "Approved authorizations."
+      - name: declined_count
+        description: "Declined authorizations."
+      - name: timeout_count
+        description: "Authorizations that timed out."
+      - name: not_approved_count
+        description: "declined_count + timeout_count: the orange part of the bars."
+      - name: authorized_amount_brl
+        description: "Approved amount in BRL."
+      - name: average_ticket_brl
+        description: "authorized_amount_brl / approved_count."
+      - name: decline_rate
+        description: "declined / (approved + declined), between 0 and 1; timeouts stay out of the rate."
+      - name: is_decline_alert
+        description: "True when decline_rate is above the rule in effect on the day."
+      - name: decline_rate_threshold
+        description: "Threshold of the decline-rate rule in effect on the day."
+      - name: peak_hour
+        description: "Hour of the day (0-23) with the most authorizations."
+      - name: peak_hour_label
+        description: "Peak hour as a range, e.g. '17h-18h'."
+      - name: peak_hour_count
+        description: "Authorizations in the peak hour."
+      - name: moving_average_total_count
+        description: "Moving average of total_count over moving_average_days days."
+      - name: moving_average_days
+        description: "Window of the moving average (10)."
+      - name: previous_week_date
+        description: "The same weekday one week earlier."
+      - name: previous_week_total_count
+        description: "total_count of previous_week_date."
+      - name: change_vs_previous_week
+        description: "total_count / previous_week_total_count - 1."
+      - name: volume_rank_in_year
+        description: "Rank of total_count among the year's published days up to the reference date (1 = busiest)."
+      - name: days_before_reference
+        description: "Days between the row and the reference date (0 on the reference date)."
+      - name: total_label
+        description: "total_count in thousands, e.g. '907k'."
+      - name: day_highlight_label
+        description: "What makes the day special on the 10-day chart: '★ #N of the year' for a top-5 volume, the holiday and the retail event, joined by ' · '; a blank when none."
+      - name: change_vs_previous_week_label
+        description: "'+0.5% vs last week' on the 3 comparison days, a blank otherwise."
+      - name: previous_year_date
+        description: "The same calendar day one year earlier (not the same weekday)."
+      - name: previous_year_total_count
+        description: "total_count of previous_year_date."
+      - name: projected_total_count
+        description: "Projection for the rest of the reference month; the reference date repeats its actual so the dashed line starts there."
+      - name: baseline_method
+        description: "How the projected day was estimated: same event last year, same weekday 364 days earlier, or the weekday median."
+      - name: baseline_date
+        description: "Day of last year used as the projection baseline."
+      - name: report_reference_date
+        description: "Reference date (the last published day), repeated on every row."
+      - name: report_title
+        description: "Report title; ends with 'Possible authorization issue' on a decline alert."
+      - name: report_theme
+        description: "seasonal_theme of the reference date: the theme the workbook shows when its Theme parameter is Auto."
+      - name: report_total_count
+        description: "Authorizations of the reference date."
+      - name: report_year_rank
+        description: "Rank of the reference date's volume in its year."
+      - name: report_peak_hour_label
+        description: "Peak hour of the reference date, e.g. '17h-18h'."
+      - name: report_peak_hour_count
+        description: "Authorizations in that hour."
+      - name: report_average_ticket_brl
+        description: "Average ticket of the reference date in BRL."
+      - name: report_authorized_amount_brl
+        description: "Approved amount of the reference date in BRL."
+      - name: report_decline_rate
+        description: "Decline rate of the reference date."
+      - name: report_decline_rate_threshold
+        description: "Threshold of the rule in effect on the reference date."
+      - name: report_decline_rule_version
+        description: "Version of that rule (decline_rate_v1, decline_rate_v2, ...)."
+      - name: report_is_decline_alert
+        description: "True when the reference date is above the threshold."
+      - name: report_year_to_date_count
+        description: "Authorizations from January 1 to the reference date."
+      - name: report_year_busiest_day
+        description: "Busiest day of the year so far."
+      - name: report_year_busiest_day_count
+        description: "Its authorizations."
+      - name: report_year_busiest_hour_start
+        description: "Busiest hour of the year so far."
+      - name: report_year_busiest_hour_count
+        description: "Its authorizations."
+      - name: report_month_label
+        description: "Reference month, e.g. 'January 2027'."
+      - name: report_month_to_date_count
+        description: "Authorizations of the reference month up to the reference date."
+      - name: report_previous_year_month_to_date_count
+        description: "The same calendar days of the month last year (published days only, like for like)."
+      - name: report_month_to_date_change
+        description: "report_month_to_date_count / report_previous_year_month_to_date_count - 1."
+      - name: report_previous_year_month_count
+        description: "Whole month last year."
+      - name: report_projected_month_count
+        description: "Month to date plus the projection for the remaining days."
+      - name: report_reference_date_label
+        description: "Reference date, e.g. 'Jan 30, 2027'."
+      - name: report_total_label
+        description: "report_total_count with thousands separators."
+      - name: report_year_rank_label
+        description: "'#N volume of the year'."
+      - name: report_peak_hour_text
+        description: "'(17h-18h) - 61,234'."
+      - name: report_month_to_date_label
+        description: "report_month_to_date_count with separators."
+      - name: report_year_to_date_label
+        description: "report_year_to_date_count with separators."
+      - name: report_year_busiest_day_label
+        description: "report_year_busiest_day_count with separators."
+      - name: report_year_busiest_day_date_label
+        description: "'(30/Jan)'."
+      - name: report_year_busiest_hour_label
+        description: "'(17h-18h) - 61,234'."
+      - name: report_year_busiest_hour_date_label
+        description: "'(30/Jan)'."
+      - name: report_authorized_amount_label
+        description: "'R$ 158.3M'."
+      - name: report_average_ticket_label
+        description: "'R$ 182.54'."
+      - name: report_decline_rate_label
+        description: "'15.0%'."
+      - name: report_decline_limit_label
+        description: "'limit 70%'."
+      - name: report_month_to_date_short_label
+        description: "'21.06M (+0.4%)'."
+      - name: report_previous_year_month_to_date_short_label
+        description: "'20.98M'."
+      - name: report_projection_label
+        description: "'21.64M  vs  21.88M last year'."
+      - name: report_month_to_date_value_label
+        description: "Month to date in millions, '21.06M'."
+      - name: report_month_change_up_label
+        description: "Month-to-date change when >= 0 (shown in green), null otherwise."
+      - name: report_month_change_down_label
+        description: "Month-to-date change when < 0 (shown in red), null otherwise."
+      - name: report_projected_month_value_label
+        description: "Projected month in millions."
+      - name: report_previous_year_month_value_label
+        description: "Last year's month in millions."
+      - name: report_projection_change_up_label
+        description: "Projected month vs last year when >= 0 (green), null otherwise."
+      - name: report_projection_change_down_label
+        description: "Projected month vs last year when < 0 (red), null otherwise."
+      - name: report_reference_day_label
+        description: "Reference date as 'Sat - 30/01' (the blue section's 'Detail' label)."
+      - name: report_top_volume_note
+        description: "'★ #N volume of the year' when the reference date is in the year's top 5, null otherwise."
+      - name: report_peak_hour_range_label
+        description: "Peak hour of the reference date, e.g. '17h-18h' (summary tile)."
+      - name: report_peak_hour_count_label
+        description: "Its authorizations with separators (summary tile)."
+      - name: report_year_busiest_hour_range_label
+        description: "Busiest hour of the year as a range (summary tile)."
+      - name: report_year_busiest_hour_count_label
+        description: "Its authorizations with separators (summary tile)."
+      - name: report_month_short_label
+        description: "Reference month as 'Jan/27'."
+      - name: report_previous_year_month_short_label
+        description: "The same month last year as 'Jan/26'."
+      - name: report_cut_off_day
+        description: "Day of month of the reference date: the 'Up to day N' label."
+
+  - name: rpt_daily_report_hours
+    description: >
+      The hourly side of the daily report for Tableau (72 hours by brand and card variant), related to
+      rpt_daily_report on hour_date = calendar_date. Column names never clash with the day table.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "is_missing_hour = (hour_total_count is null)"
+    columns:
+      - name: hour_start
+        description: "Start of the hour (72 hours ending with the reference date)."
+        data_tests: [not_null]
+      - name: hour_date
+        description: "Day of the hour; relates to rpt_daily_report.calendar_date."
+      - name: is_reference_date_hour
+        description: "True for the hours of the reference date (the brand and variant section)."
+      - name: hour_of_day
+        description: "Hour 0-23."
+      - name: hour_label
+        description: "'17h'."
+      - name: hour_sequence
+        description: "Position of the hour in the 72 hours (1-72)."
+      - name: hour_day_label
+        description: "Day of the hour as 'Sat - 30/01', the curve's panel header."
+      - name: hour_day_total_label
+        description: "'Total: 907k (85.0% approved)', or 'Not published'."
+      - name: hour_day_peak_label
+        description: "'Peak: 17h-18h · 61,234', a blank when the day is not published."
+      - name: brand
+        description: "Card brand: Blaster Card or Viva."
+      - name: brand_rank
+        description: "Sort order of the brand."
+      - name: card_variant
+        description: "Card variant (Black/Infinite, Platinum, Gold, International)."
+      - name: card_variant_label
+        description: "Variant label for display."
+      - name: variant_rank
+        description: "Sort order of the variant."
+      - name: brand_variant_label
+        description: "'Viva · Gold'."
+      - name: brand_display_label
+        description: "Brand as shown in the report: Blastercard (one word) or Viva."
+      - name: brand_variant_product_label
+        description: "Variant as each brand's product: Black for Blastercard, Infinite for Viva, the others unchanged."
+      - name: is_missing_hour
+        description: "True when the hour has no data in a published day; its counts stay null."
+      - name: hour_total_count
+        description: "Authorizations in the hour."
+      - name: hour_approved_count
+        description: "Approved authorizations in the hour."
+      - name: hour_not_approved_count
+        description: "Declined + timed out in the hour."
+      - name: hour_authorized_amount_brl
+        description: "Approved amount in the hour, BRL."
+
   - name: rpt_daily_summary
     description: Every published day with amounts in BRL, calendar attributes, and the decline-rate rule applied.
     columns:
