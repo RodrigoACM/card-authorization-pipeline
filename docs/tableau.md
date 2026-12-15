@@ -26,7 +26,7 @@ Migration `006_tableau_reader.sql` creates the `tableau_reader` login:
 |---|---|
 | Privileges | `CONNECT` on the database where the migration runs, `USAGE` on `gold`, `SELECT` on every Gold table and view. Nothing on `bronze`, `silver`, `audit`, `reference`, or `public` tables. |
 | Session defaults in that database | `default_transaction_read_only = on`, `search_path = gold`, `timezone = America/Sao_Paulo`, `statement_timeout = 60s`. |
-| Connection limit | 30 (migration `007_tableau_reader_connection_limit.sql`; 5 was too low, Tableau opens several connections per workbook). |
+| Connection limit | 5. |
 | Password | None in the migration. The owner sets it with `\password tableau_reader`, so it never appears in Git or in shell history. |
 
 dbt grants `SELECT` to `tableau_reader` on every Gold model it rebuilds (`+grants` in `dbt_project.yml`), so access survives each publication. The pipeline-health views read the audit tables with their owner's privileges, so Tableau sees the pipeline status without reading `audit` itself.
