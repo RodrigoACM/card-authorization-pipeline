@@ -37,6 +37,8 @@ PostgreSQL lets every role connect to every database by default (`CONNECT` is gr
 
 These steps write to `autorizacoes_dev` and run only with the owner's authorization. Run them in Ubuntu (WSL) when no batch run is in progress in Airflow. They use the `postgres` entry of `~/.pgpass`, so no password is typed except the new one for `tableau_reader`.
 
+**Shortcut.** `bash ops/tableau-setup.sh` runs steps B to F without prompts: it applies the pending migrations, gives `tableau_reader` a random password stored in `~/.pgpass` (or keeps the stored one when it works), runs the dbt build, checks the login, and prints the Tableau connection settings. It is safe to run again. The manual steps follow.
+
 **A. Update the code.**
 
 ```bash
