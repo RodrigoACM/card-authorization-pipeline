@@ -64,7 +64,7 @@ After each Bronze load, the same DAG runs `dbt build` on the [`dbt/`](dbt) proje
 
 After a batch is accepted, the DAG's `publish_gold` task builds the Gold star schema and the reporting views that Tableau reads: an authorization fact, a daily fact, date, hour, brand, variant, and response dimensions, and views for the daily report: the last 10 days with a moving average, the month day by day against the previous year with a projection for the rest of the month, the day detail by brand and variant, the 72-hour curve, and the authorization summary (rank in the year, peak hour, month and year to date, year records). The decline-rate threshold is a versioned rule (70% until 2027-01-31, 60% from 2027-02-01) applied on each batch's reference date; a day above it is published with an alert email. See [Gold data model and decline-rate alert](docs/gold-data-model.md), with the entity-relationship diagram.
 
-Tableau Desktop reads a Hyper extract (`tableau/data/card_authorizations.hyper`) that the batch DAG rebuilds from the `gold` views at the end of every run (`refresh_tableau_extract`, or `bash ops/tableau-extract.sh` by hand); it never connects to PostgreSQL. Two dashboards: **Daily Authorizations**, following the daily report, and **Pipeline Health**, with batches, quarantine, reviews, publications, and decline-rate alerts. The workbook stays local. See [Tableau dashboards](docs/tableau.md) for the fields, the calculated fields, and the step-by-step build guide.
+Tableau Desktop reads a Hyper extract (`tableau/data/card_authorizations.hyper`) that the batch DAG rebuilds from the `gold` views at the end of every run (`refresh_tableau_extract`, or `bash ops/tableau-extract.sh` by hand); it never connects to PostgreSQL. **Daily Authorizations** follows the daily report: the last 10 days with the year's top-5 days, holidays, and retail events marked, the month against the previous year with the projection, the reference day by brand and product, the 72-hour curve, and the authorization summary, with seasonal themes (banners and colors) chosen by date. **Pipeline Health** (batches, quarantine, reviews, publications, and alerts) is the next stage. The workbook stays local; the control panel opens it. See [Tableau dashboards](docs/tableau.md), and [scenarios](docs/scenarios.md) for what each situation does, from the file to the report.
 
 ## Run the local services and control panel
 
@@ -72,7 +72,7 @@ In WSL, `bash ops/install.sh` installs Airflow, the ingestion API, dbt docs, Mai
 
 ## Project roadmap
 
-The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions. The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
+The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions; [scenarios](docs/scenarios.md) lists every situation and where it shows. The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
 
 
 The foundation includes the generator, local API, landing zone, the arrival trigger, the Bronze load with its audit, and the Silver layer with its quality checks, and the Gold layer with the versioned decline-rate alert. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.

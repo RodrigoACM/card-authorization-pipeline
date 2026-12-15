@@ -159,6 +159,8 @@
   .link b { font-size: 14px; }
   .link span { font-size: 11px; color: var(--faint); font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .link.disabled { opacity: .5; pointer-events: none; }
+  button.link { font: inherit; text-align: left; cursor: pointer; }
+  .link span.error { color: var(--orange); white-space: normal; }
 
   .ico { width: 30px; height: 30px; border-radius: 9px; display: inline-grid; place-items: center; flex: none;
          border: 1px solid var(--line-2); background: rgba(7,11,20,.6); }
@@ -335,14 +337,38 @@ function show(id, value, isError = false) {
   el.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
 
+/* Tableau: the workbook opens in Tableau Desktop on Windows */
+const shortTime = (iso) => { const d = new Date(iso), p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+async function loadTableau() {
+  const state = $("tableau-state");
+  try {
+    const t = await api("/api/tableau");
+    state.classList.toggle("error", !t.workbook.exists);
+    state.textContent = !t.workbook.exists ? "workbook not found"
+      : t.extract.exists ? `extract ${shortTime(t.extract.modified_at)}` : "no extract yet";
+    state.title = `${t.workbook.path}\n${t.extract.path}`;
+  } catch (e) { state.textContent = e.message || e; state.classList.add("error"); }
+}
+document.addEventListener("click", async (event) => {
+  if (!event.target.closest("#tableau-open")) return;
+  const state = $("tableau-state");
+  state.textContent = "opening…";
+  try { await api("/api/tableau/open", { method: "POST" }); state.classList.remove("error"); state.textContent = "opened in Tableau"; setTimeout(loadTableau, 4000); }
+  catch (e) { state.classList.add("error"); state.textContent = e.message || e; }
+});
+
 /* overview, links, scenarios */
 async function loadOverview() {
   const o = await api("/api/overview");
   $("target-pill").textContent = o.database;
   $("target-pill").title = "Airflow connection: " + o.connection_id;
-  $("links").innerHTML = o.links.map((l) => l.url
+  $("links").innerHTML = o.links.map((l) => l.label === "Tableau" && !l.url
+    ? `<button type="button" class="link" id="tableau-open" title="Click to open the workbook in Tableau Desktop"><div class="link-head">${icon(LINK_ICONS[l.label])}<b>${esc(l.label)}</b></div><span id="tableau-state">checking…</span></button>`
+    : l.url
     ? `<a class="link" href="${esc(l.url)}" target="_blank" rel="noopener"><div class="link-head">${icon(LINK_ICONS[l.label])}<b>${esc(l.label)}</b></div><span>${esc(l.url.replace(/^https?:\/\//, ""))}</span></a>`
     : `<div class="link disabled"><div class="link-head">${icon(LINK_ICONS[l.label])}<b>${esc(l.label)}</b></div><span>not set</span></div>`).join("");
+  if ($("tableau-open")) loadTableau();
   expected = o.expected;
   const groups = [
     ["Operational", ["normal", "low_volume", "high_declines"]],
