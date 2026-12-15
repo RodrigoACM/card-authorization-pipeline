@@ -1,0 +1,7 @@
+[Unit]
+Description=Card authorization pipeline (local production services)
+# Mailpit belongs to the development target and is shared.
+Wants=auth-mailpit.service auth-prod-airflow.service auth-prod-ingestion-api.service
+
+[Install]
+WantedBy=default.target

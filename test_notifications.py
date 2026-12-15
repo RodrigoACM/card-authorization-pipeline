@@ -30,10 +30,20 @@ class NotificationTest(unittest.TestCase):
             self.assertIn(expected, body)
 
     def test_subject_names_the_kind_and_batch(self):
+        with mock.patch.dict("os.environ", {}, clear=False) as environ:
+            environ.pop("AUTH_ENVIRONMENT", None)
+            subject = rejected().subject
         self.assertEqual(
-            rejected().subject,
+            subject,
             "[Card authorizations] Rejected load: authorizations-2026-04-04",
         )
+
+    def test_subject_names_the_environment_when_set(self):
+        with mock.patch.dict("os.environ", {"AUTH_ENVIRONMENT": "prod"}):
+            self.assertEqual(
+                rejected().subject,
+                "[Card authorizations · prod] Rejected load: authorizations-2026-04-04",
+            )
 
     def test_unknown_kind_is_refused(self):
         with self.assertRaises(ValueError):

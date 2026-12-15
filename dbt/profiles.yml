@@ -1,7 +1,12 @@
 # Connection settings come from the environment, never from this file.
-# Airflow sets them from the authorization_pipeline_dev connection. By hand,
+# Airflow sets them from the pipeline connection (authorization_pipeline_dev or
+# authorization_pipeline_prod) and uses the default target, `pipeline`. By hand,
 # the defaults target autorizacoes_dev as postgres on 127.0.0.1:5432, and an
 # unset password lets libpq read it from ~/.pgpass (see docs/quality-silver.md).
+#
+# The `dev` and `prod` targets pin the database for runs by hand, so
+# `dbt build --target prod` can only reach autorizacoes_prod whatever
+# AUTH_DB_NAME says (docs/production.md).
 card_authorizations:
   target: pipeline
   outputs:
@@ -10,6 +15,28 @@ card_authorizations:
       host: "{{ env_var('AUTH_DB_HOST', '127.0.0.1') }}"
       port: "{{ env_var('AUTH_DB_PORT', '5432') | int }}"
       dbname: "{{ env_var('AUTH_DB_NAME', 'autorizacoes_dev') }}"
+      user: "{{ env_var('AUTH_DB_USER', 'postgres') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_AUTH_DB_PASSWORD', '') }}"
+      schema: silver
+      threads: 4
+      connect_timeout: 10
+      retries: 2
+    dev:
+      type: postgres
+      host: "{{ env_var('AUTH_DB_HOST', '127.0.0.1') }}"
+      port: "{{ env_var('AUTH_DB_PORT', '5432') | int }}"
+      dbname: autorizacoes_dev
+      user: "{{ env_var('AUTH_DB_USER', 'postgres') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_AUTH_DB_PASSWORD', '') }}"
+      schema: silver
+      threads: 4
+      connect_timeout: 10
+      retries: 2
+    prod:
+      type: postgres
+      host: "{{ env_var('AUTH_DB_HOST', '127.0.0.1') }}"
+      port: "{{ env_var('AUTH_DB_PORT', '5432') | int }}"
+      dbname: autorizacoes_prod
       user: "{{ env_var('AUTH_DB_USER', 'postgres') }}"
       password: "{{ env_var('DBT_ENV_SECRET_AUTH_DB_PASSWORD', '') }}"
       schema: silver
