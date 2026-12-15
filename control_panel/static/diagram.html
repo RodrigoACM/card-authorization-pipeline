@@ -634,8 +634,10 @@ const LIN = [
   ["rpt_day_detail", 8, "view", "Day detail by brand and variant: average ticket and authorized amount.", ["dim_brand", "dim_card_variant", "fct_authorizations", "fct_daily_authorizations", "rpt_report_context"]],
   ["rpt_hourly_72h", 8, "view", "The 72-hour curve by hour.", ["dim_brand", "dim_card_variant", "fct_authorizations", "rpt_report_context"]],
   ["rpt_month_summary", 9, "view", "Month totals, actual plus projected, against last year.", ["rpt_month_daily"]],
-  ["Daily Authorizations", 10, "tableau", "Tableau dashboard: summary, last 10 days, month vs last year, day detail, 72-hour curve.", ["rpt_daily_summary", "rpt_recent_days", "rpt_day_ranking", "rpt_month_daily", "rpt_month_summary", "rpt_day_detail", "rpt_hourly_72h"]],
-  ["Pipeline Health", 10, "tableau", "Tableau dashboard: status tiles and calendar, quarantine, reviews, decline alerts, events.", ["rpt_pipeline_days", "rpt_pipeline_events", "rpt_pipeline_quarantine"]],
+  ["rpt_daily_report_hours", 9, "view", "Tableau: the hourly side of the daily report (72 hours by brand and variant).", ["fct_daily_authorizations", "rpt_hourly_72h", "rpt_report_context"]],
+  ["rpt_daily_report", 10, "view", "Tableau: the daily report in one wide table, one row per day, with a flag for each chart.", ["dim_date", "fct_daily_authorizations", "rpt_month_daily", "rpt_month_summary", "rpt_report_context"]],
+  ["Daily Authorizations", 11, "tableau", "Tableau dashboard: last 10 days, month vs last year with projection, day detail, 72-hour curve, summary. One data source: two related views.", ["rpt_daily_report", "rpt_daily_report_hours"]],
+  ["Pipeline Health", 11, "tableau", "Tableau dashboard: status tiles and calendar, quarantine, reviews, decline alerts, events.", ["rpt_pipeline_days", "rpt_pipeline_events", "rpt_pipeline_quarantine"]],
 ];
 const KIND = {
   source: { c: "#d39563", label: "SOURCE" }, seed: { c: "#3dd6c6", label: "SEED" },
@@ -643,7 +645,7 @@ const KIND = {
   view: { c: "#f2c14e", label: "GOLD VIEW" }, health: { c: "#f2c14e", label: "HEALTH VIEW" },
   tableau: { c: "#a78bfa", label: "TABLEAU" },
 };
-const COLS = ["Sources & seeds", "Silver · checks", "", "Silver", "", "", "Gold · facts", "Gold · views", "", "", "Tableau"];
+const COLS = ["Sources & seeds", "Silver · checks", "", "Silver", "", "", "Gold · facts", "Gold · views", "", "", "", "Tableau"];
 (function lineage() {
   const svg = document.getElementById("lin-svg");
   const NW = 178, COLW = 196, PADX = 10, TOP = 40, ROWH = 52, NH = 42;
@@ -675,7 +677,7 @@ const COLS = ["Sources & seeds", "Silver · checks", "", "Silver", "", "", "Gold
   }
   const W = PADX * 2 + maxCol * COLW + NW;
   svg.setAttribute("viewBox", `0 0 ${W} ${height + 20}`);
-  COLS.forEach((label, c) => label && text(svg, PADX + c * COLW, 22, label, "lin-col", { fill: c === 10 ? "#a78bfa" : c >= 5 ? "#f2c14e" : c >= 1 ? "#c3cee3" : "#8a97b4" }));
+  COLS.forEach((label, c) => label && text(svg, PADX + c * COLW, 22, label, "lin-col", { fill: c === 11 ? "#a78bfa" : c >= 5 ? "#f2c14e" : c >= 1 ? "#c3cee3" : "#8a97b4" }));
   const edgeLayer = el("g", {}, svg);
   const edges = [];
   for (const n of nodes) for (const p of n.parents) {

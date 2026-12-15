@@ -147,6 +147,38 @@ models:
       - name: reference_date
         data_tests: [unique]
 
+  - name: rpt_daily_report
+    description: >
+      The daily report in one wide table for Tableau, one row per day from January 1 of the
+      previous year to the end of the reference month, with flags for each chart (recent days,
+      comparison days, reference month, reference year), the same day last year, the projection,
+      and the one-row summary repeated on every row.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "is_published = (total_count is not null)"
+      - expression_is_true:
+          arguments:
+            expression: "projected_total_count is null or (is_reference_month and calendar_date >= report_reference_date)"
+      - expression_is_true:
+          arguments:
+            expression: "not is_comparison_day or is_recent_day"
+    columns:
+      - name: calendar_date
+        data_tests: [unique, not_null]
+
+  - name: rpt_daily_report_hours
+    description: >
+      The hourly side of the daily report for Tableau (72 hours by brand and card variant), related to
+      rpt_daily_report on hour_date = calendar_date. Column names never clash with the day table.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "is_missing_hour = (hour_total_count is null)"
+    columns:
+      - name: hour_start
+        data_tests: [not_null]
+
   - name: rpt_daily_summary
     description: Every published day with amounts in BRL, calendar attributes, and the decline-rate rule applied.
     columns:
