@@ -12,6 +12,13 @@ models:
           - accepted_values:
               arguments:
                 values: [monday, tuesday, wednesday, thursday, friday, saturday, sunday_or_holiday]
+      - name: seasonal_theme
+        description: Report theme (banner pair and chart colors) for the day; 'normal' outside the retail event windows.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [normal, christmas, blackfriday, cybermonday, mothersday, easter, valentinesday]
 
   - name: authorizations
     description: >

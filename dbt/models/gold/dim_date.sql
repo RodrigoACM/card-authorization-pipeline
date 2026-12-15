@@ -16,5 +16,6 @@ select
     is_business_day,
     comparison_group,
     calendar_event,
+    seasonal_theme,
     (calendar_date - interval '1 year')::date as same_date_previous_year
 from {{ ref('calendar_days') }}
