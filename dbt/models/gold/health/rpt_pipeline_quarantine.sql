@@ -27,8 +27,29 @@ select
     quality.quarantined_row_count as batch_quarantined_row_count,
     array_to_string(min(reasons.batch_rejection_reasons), ', ') as batch_rejection_reasons,
     max(reasons.quarantined_at) as quarantined_at,
-    -- Bar label on the dashboard: the reason and the day of the batch.
-    reasons.reason || ' · ' || to_char(reasons.reference_date, 'DD/MM/YY') as quarantine_label
+    -- Dashboard labels: the batch, then each reason in plain English. A batch
+    -- with any invalid record is rejected whole, so its valid records are
+    -- quarantined too, as batch_rejected.
+    'Batch ' || to_char(reasons.reference_date, 'DD/MM/YY') || ' · '
+        || to_char(quality.quarantined_row_count, 'FM999,999,990') || ' records' as quarantine_batch_label,
+    case reasons.reason
+        when 'batch_rejected' then 'Valid, but the batch was rejected'
+        when 'approved_zero_amount' then 'Approved with a zero amount'
+        when 'duplicate_grain' then 'Duplicate key'
+        when 'unknown_response_code' then 'Unknown response code'
+        when 'status_mismatch' then 'Status does not match the code'
+        when 'unknown_brand' then 'Unknown brand'
+        when 'unknown_card_variant' then 'Unknown card variant'
+        when 'invalid_hour' then 'Invalid hour'
+        when 'non_positive_count' then 'Count zero or negative'
+        when 'invalid_amount' then 'Invalid amount'
+        when 'inconsistent_max_amount' then 'Largest amount inconsistent'
+        when 'unsupported_format_version' then 'Unsupported file format'
+        when 'reference_date_mismatch' then 'Batch ID does not match the date'
+        else reasons.reason
+    end as quarantine_reason_label,
+    ((select max(calendar_date) from {{ ref('rpt_pipeline_days') }})
+        - reasons.reference_date) as quarantine_days_before_last
 from reasons
 inner join {{ ref('batch_quality') }} as quality
     on quality.batch_id = reasons.batch_id
