@@ -211,5 +211,42 @@ select
         as minutes_load_to_publication,
     arrival_outcome,
     arrival_detail,
-    arrival_checked_at
+    arrival_checked_at,
+
+    -- For the Pipeline Health dashboard: the calendar grid, the last-30-days
+    -- window, a one-letter mark for the days that need attention, and the
+    -- latest day as a ready-made label.
+    date_trunc('week', calendar_date)::date as week_start,
+    extract(isodow from calendar_date)::smallint as weekday_number,
+    to_char(calendar_date, 'Dy') as weekday_short,
+    to_char(date_trunc('week', calendar_date), 'DD/MM') as week_label,
+    ((date_trunc('week', max(calendar_date) over ())::date - date_trunc('week', calendar_date)::date) / 7)::integer
+        as weeks_before_last,
+    calendar_date > max(calendar_date) over () - 30 as is_last_30_days,
+    date_trunc('week', calendar_date) >= date_trunc('week', max(calendar_date) over ()) - interval '15 weeks'
+        as is_last_16_weeks,
+    case pipeline_status
+        when 'published_with_alert' then '!'
+        when 'pending_review' then '?'
+        when 'rejected' then 'R'
+        when 'load_failed' then 'F'
+        when 'missing' then 'M'
+        else ' '
+    end as status_mark,
+    case when calendar_date = max(calendar_date) over () then
+        case pipeline_status
+            when 'published' then 'Published'
+            when 'published_with_alert' then 'Published with alert'
+            when 'pending_review' then 'Waiting for review'
+            when 'awaiting_decision' then 'Waiting for the quality decision'
+            when 'accepted_not_published' then 'Accepted, not published yet'
+            when 'loading' then 'Loading'
+            when 'rejected' then 'Rejected'
+            when 'load_failed' then 'Load failed'
+            when 'missing' then 'Missing'
+            else 'No batch'
+        end
+    end as latest_status_label,
+    max(calendar_date) over () as report_last_date,
+    to_char(max(calendar_date) over (), 'Mon FMDD, YYYY') as report_last_date_label
 from classified

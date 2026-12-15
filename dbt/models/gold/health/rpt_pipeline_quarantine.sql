@@ -26,7 +26,9 @@ select
     round(sum(reasons.requested_amount_cents) / 100.0, 2) as requested_amount_brl,
     quality.quarantined_row_count as batch_quarantined_row_count,
     array_to_string(min(reasons.batch_rejection_reasons), ', ') as batch_rejection_reasons,
-    max(reasons.quarantined_at) as quarantined_at
+    max(reasons.quarantined_at) as quarantined_at,
+    -- Bar label on the dashboard: the reason and the day of the batch.
+    reasons.reason || ' · ' || to_char(reasons.reference_date, 'DD/MM/YY') as quarantine_label
 from reasons
 inner join {{ ref('batch_quality') }} as quality
     on quality.batch_id = reasons.batch_id

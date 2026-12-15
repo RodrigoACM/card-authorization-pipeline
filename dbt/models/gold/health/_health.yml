@@ -39,6 +39,28 @@ models:
                 values: [Published, Published with alert, Waiting, Blocked, No data]
               config:
                 severity: warn
+      - name: week_start
+        description: Monday of the day's week (the calendar's columns).
+      - name: weekday_number
+        description: ISO weekday, 1 = Monday (the calendar's row order).
+      - name: weekday_short
+        description: "Weekday as 'Mon' ... 'Sun'."
+      - name: week_label
+        description: "Monday of the week as 'DD/MM', the calendar's column label."
+      - name: weeks_before_last
+        description: Weeks between this day's week and the latest day's week (0 = latest week).
+      - name: is_last_30_days
+        description: True on the 30 days that end with the latest day (the status tiles).
+      - name: is_last_16_weeks
+        description: True from the Monday 15 weeks before the latest day's week (the calendar).
+      - name: status_mark
+        description: "One letter on the calendar for a day that needs attention: ! alert, ? waiting for review, R rejected, F load failed, M missing; a blank otherwise."
+      - name: latest_status_label
+        description: Plain-English status of the latest day, null on every other row.
+      - name: report_last_date
+        description: The latest day the pipeline has seen, repeated on every row.
+      - name: report_last_date_label
+        description: "report_last_date as 'Jan 30, 2027'."
 
   - name: rpt_pipeline_events
     description: >
@@ -50,6 +72,14 @@ models:
           - unique:
               config:
                 severity: warn
+      - name: event_recency
+        description: 1 for the newest event, 2 for the one before, and so on.
+      - name: is_latest_event
+        description: True on the 14 newest events (the dashboard's event list).
+      - name: event_at_label
+        description: "Event time in São Paulo as 'DD/MM HH:MM'."
+      - name: reference_date_label
+        description: "Reference date as 'DD/MM/YYYY'."
       - name: severity
         data_tests:
           - accepted_values:
