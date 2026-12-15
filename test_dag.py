@@ -32,7 +32,7 @@ class BatchDagTest(unittest.TestCase):
             set(self.dag.task_dict),
             {
                 "load_bronze", "build_silver", "evaluate_quality", "review_low_volume",
-                "record_review", "ready_for_publication", "publish_gold",
+                "record_review", "ready_for_publication", "publish_gold", "refresh_tableau_extract",
             },
         )
         self.assertEqual(self.dag.task_dict["load_bronze"].downstream_task_ids, {"build_silver"})
@@ -55,6 +55,12 @@ class BatchDagTest(unittest.TestCase):
         self.assertEqual(publication.trigger_rule, "none_failed_min_one_success")
         self.assertEqual(publication.downstream_task_ids, {"publish_gold"})
         self.assertEqual(self.dag.task_dict["publish_gold"].trigger_rule, "all_success")
+
+    def test_tableau_extract_is_rebuilt_at_the_end_of_every_run(self):
+        extract = self.dag.task_dict["refresh_tableau_extract"]
+        self.assertEqual(extract.upstream_task_ids, {"publish_gold"})
+        # A rejected or skipped publication still refreshes the health dashboard.
+        self.assertEqual(extract.trigger_rule, "all_done")
 
     def test_tasks_retry_and_email_after_the_last_attempt(self):
         from pipeline_common import notify_failure

@@ -471,6 +471,44 @@ class GoldPostgresTest(unittest.TestCase):
         self.assertEqual(settings["default_transaction_read_only"], "on")
         self.assertEqual(settings["timezone"], "America/Sao_Paulo")
 
+    def test_tableau_extract_has_every_view_and_unique_field_names(self):
+        try:
+            from tableauhyperapi import Connection, HyperProcess, Telemetry
+        except ImportError:
+            self.skipTest("tableauhyperapi is not installed")
+        import tempfile
+        from pathlib import Path
+
+        from tableau_extract import TABLES, build_extract, extract_names
+
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "card_authorizations.hyper"
+            counts = build_extract(self.conn, output)
+            self.assertEqual(set(counts), {t.view for t in TABLES})
+            self.assertEqual(list(Path(folder).glob(".building-*")), [])
+            with HyperProcess(Telemetry.DO_NOT_SEND_USAGE_DATA_TO_TABLEAU,
+                              parameters={"log_dir": folder}) as hyper, \
+                    Connection(hyper.endpoint, str(output)) as hyper_conn:
+                for view, count in counts.items():
+                    self.assertEqual(count, self.query(f"SELECT count(*) FROM gold.{view}")[0][0], view)
+                    self.assertEqual(hyper_conn.execute_scalar_query(
+                        f'SELECT count(*) FROM "Extract"."{view}"'), count, view)
+                self.assertEqual(
+                    hyper_conn.execute_scalar_query(
+                        'SELECT total_count FROM "Extract".rpt_daily_report WHERE is_reference_date'),
+                    self.batches[REFERENCE_DATE]["authorization_count"],
+                )
+                # The rejected day stays null, never zero, in the extract too.
+                self.assertIsNone(hyper_conn.execute_scalar_query(
+                    'SELECT total_count FROM "Extract".rpt_daily_report '
+                    "WHERE calendar_date = DATE '2027-02-09'"))
+        names = extract_names(self.conn)
+        for main, related in (("rpt_daily_report", ["rpt_daily_report_hours"]),
+                              ("rpt_pipeline_days", ["rpt_pipeline_events", "rpt_pipeline_quarantine"])):
+            fields = [name for view in [main, *related] for _, name, _ in names[view]]
+            self.assertEqual(len(fields), len(set(fields)), main)
+        self.assertIn("event_batch_id", [name for _, name, _ in names["rpt_pipeline_events"]])
+
     def test_publication_is_audited_and_the_alert_is_emailed_once(self):
         from publication import NotPublished, read_publication, record_publication
 

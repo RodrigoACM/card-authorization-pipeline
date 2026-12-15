@@ -2,3 +2,4 @@ fastapi==0.162.0
 psycopg[binary]==3.3.10
 pydantic==2.14.2
 uvicorn==0.54.0
+tableauhyperapi==0.0.27579
