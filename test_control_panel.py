@@ -247,6 +247,10 @@ class PanelAppTest(PanelTestCase):
         page = self.client.get("/")
         self.assertIn("Control panel", page.text)
         self.assertEqual(page.headers["cache-control"], "no-cache")
+        self.assertIn('href="/diagram"', page.text)
+        diagram = self.client.get("/diagram")
+        self.assertIn("How the pipeline works", diagram.text)
+        self.assertEqual(diagram.headers["cache-control"], "no-cache")
         self.assertEqual(self.client.get("/api/services").headers["cache-control"], "no-store")
         self.assertEqual(self.client.get("/favicon.ico").headers["content-type"], "image/svg+xml")
         self.assertEqual(self.client.get("/api/overview").json()["database"], "autorizacoes_dev")
@@ -300,3 +304,33 @@ class PanelAppTest(PanelTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiagramLineageTest(unittest.TestCase):
+    """The lineage on the diagram page must match the dbt project."""
+
+    def test_lineage_matches_every_ref_and_source(self):
+        import re
+
+        page = (REPOSITORY / "control_panel" / "static" / "diagram.html").read_text(encoding="utf-8")
+        entries = re.findall(r'^\s*\["([^"]+)", \d+, "(\w+)", "[^"]*", \[([^\]]*)\]\],', page, re.M)
+        drawn = {name: (kind, set(re.findall(r'"([^"]+)"', parents)))
+                 for name, kind, parents in entries}
+        models_dir = REPOSITORY / "dbt" / "models"
+        models = {path.stem: path for path in models_dir.rglob("*.sql")}
+        seeds = {path.stem for path in (REPOSITORY / "dbt" / "seeds").glob("*.csv")}
+        sources = set()
+        for name, path in models.items():
+            sql = path.read_text(encoding="utf-8")
+            refs = set(re.findall(r"ref\('([^']+)'\)", sql))
+            used_sources = set(re.findall(r"source\('[^']+', '([^']+)'\)", sql))
+            sources |= used_sources
+            self.assertIn(name, drawn, f"{name} is missing from the diagram lineage")
+            self.assertEqual(drawn[name][1], refs | used_sources, f"parents of {name}")
+        for name in seeds:
+            self.assertEqual(drawn.get(name, ("", None))[0], "seed", f"seed {name}")
+        for name in sources:
+            self.assertEqual(drawn.get(name, ("", None))[0], "source", f"source {name}")
+        known = set(models) | seeds | sources
+        extra = {name for name, (kind, _) in drawn.items() if kind != "tableau"} - known
+        self.assertEqual(extra, set(), "the diagram shows models that no longer exist")

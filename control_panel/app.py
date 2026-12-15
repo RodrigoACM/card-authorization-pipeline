@@ -72,6 +72,11 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
         # Always revalidate, so a pulled update shows on the next plain reload.
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/diagram", include_in_schema=False)
+    def diagram():
+        # How the pipeline works: flow, Airflow tasks, dbt lineage, and Git flow.
+        return FileResponse(STATIC / "diagram.html", headers={"Cache-Control": "no-cache"})
+
     @app.get("/favicon.svg", include_in_schema=False)
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
@@ -87,6 +92,7 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
             "scenarios": list(SCENARIOS),
             "expected": EXPECTED,
             "links": [
+                {"label": "How it works (diagram)", "url": "/diagram"},
                 {"label": "GitHub repository", "url": settings.github_url},
                 {"label": "Airflow", "url": "http://127.0.0.1:8080"},
                 {"label": "dbt docs and lineage", "url": "http://127.0.0.1:8081"},
