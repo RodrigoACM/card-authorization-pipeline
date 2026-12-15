@@ -1,0 +1,17 @@
+[Unit]
+Description=Production ingestion API (127.0.0.1:8100)
+# Airflow writes the password file the API reads; a restart retries until it exists.
+After=auth-prod-airflow.service
+PartOf=card-authorization-pipeline-prod.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+EnvironmentFile=%h/.config/card-authorization-pipeline/prod.env
+WorkingDirectory=@PROD_DIR@
+ExecStart=%h/.venvs/pipeline-api/bin/python -m uvicorn ingestion_api:app --host 127.0.0.1 --port 8100
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=card-authorization-pipeline-prod.target

@@ -233,7 +233,7 @@ The reference day repeats its ★ note in the blue section (`report_top_volume_n
 
 ### Refreshing and changing the data source
 
-The workbook reads the extract by path. A refresh replaces the same file, so nothing in the workbook changes: reopen it or use **Data → Refresh**. To point it at another environment's extract (for example production), keep the same file name and schema and change only the folder (Data → Edit data source → the `.hyper` file); the fields, formats, and colors stay because the columns keep their names.
+The workbook reads the extract by path. A refresh replaces the same file, so nothing in the workbook changes: reopen it or use **Data → Refresh**. To point it at another environment's extract (for example production, `C:\Projetos\Pipeline-prod\tableau\data`; see [production](production.md)), keep the same file name and schema and change only the folder (Data → Edit data source → the `.hyper` file); the fields, formats, and colors stay because the columns keep their names.
 
 ## Seasonal themes
 
