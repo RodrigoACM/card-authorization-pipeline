@@ -50,7 +50,7 @@ select
     days.calendar_month,
     days.day_of_month,
     days.weekday_name,
-    to_char(days.calendar_date, 'Dy DD/MM') as day_label,
+    to_char(days.calendar_date, 'Dy - DD/MM') as day_label,
     to_char(days.calendar_date, 'Mon/YY') as month_label,
     days.is_holiday,
     days.holiday_name,
