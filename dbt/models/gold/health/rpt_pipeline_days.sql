@@ -209,6 +209,7 @@ select
     alert_status,
     round(extract(epoch from published_at - load_started_at)::numeric / 60, 1)
         as minutes_load_to_publication,
+    extract(epoch from published_at - load_started_at)::integer as seconds_load_to_publication,
     arrival_outcome,
     arrival_detail,
     arrival_checked_at,
@@ -219,7 +220,7 @@ select
     date_trunc('week', calendar_date)::date as week_start,
     extract(isodow from calendar_date)::smallint as weekday_number,
     to_char(calendar_date, 'Dy') as weekday_short,
-    to_char(date_trunc('week', calendar_date), 'DD/MM') as week_label,
+    to_char(date_trunc('week', calendar_date), 'DD Mon') as week_label,
     ((date_trunc('week', max(calendar_date) over ())::date - date_trunc('week', calendar_date)::date) / 7)::integer
         as weeks_before_last,
     max(calendar_date) over () - calendar_date as days_before_last,
@@ -227,6 +228,10 @@ select
     date_trunc('week', calendar_date) >= date_trunc('week', max(calendar_date) over ()) - interval '15 weeks'
         as is_last_16_weeks,
     to_char(calendar_date, 'FMDD') as day_of_month,
+    to_char(calendar_date, 'Mon YY') as month_label,
+    ((extract(year from max(calendar_date) over ()) - extract(year from calendar_date)) * 12
+        + extract(month from max(calendar_date) over ()) - extract(month from calendar_date))::integer
+        as months_before_last,
     case when calendar_date = max(calendar_date) over () then
         case pipeline_status
             when 'published' then 'Published'

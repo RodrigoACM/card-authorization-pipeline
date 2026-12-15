@@ -46,7 +46,7 @@ models:
       - name: weekday_short
         description: "Weekday as 'Mon' ... 'Sun'."
       - name: week_label
-        description: "Monday of the week as 'DD/MM', the calendar's column label."
+        description: "Monday of the day's week as '12 Oct' (the calendar's column header)."
       - name: weeks_before_last
         description: Weeks between this day's week and the latest day's week (0 = latest week).
       - name: days_before_last
@@ -55,6 +55,12 @@ models:
         description: True on the 30 days that end with the latest day (the status tiles).
       - name: is_last_16_weeks
         description: True from the Monday 15 weeks before the latest day's week (the calendar).
+      - name: seconds_load_to_publication
+        description: Seconds from the start of the Bronze load to the Gold publication.
+      - name: month_label
+        description: "Month as 'Oct 26'."
+      - name: months_before_last
+        description: Calendar months between this day's month and the latest day's month (0 = latest month).
       - name: day_of_month
         description: Day of the month without a leading zero, the label of each calendar square.
       - name: latest_status_label
