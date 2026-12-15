@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Card Authorization Pipeline · How it works</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+  /* Same palette as the control panel: blue carries data and health; orange carries actions and alerts. */
+  :root {
+    color-scheme: dark;
+    --bg: #070b14; --panel: #0f1626; --panel-2: #131c30; --line: #1f2a42; --line-2: #2a3856;
+    --ink: #e8eefc; --muted: #8a97b4; --faint: #5d6a88;
+    --blue: #2ea8ff; --blue-deep: #1b6dff; --blue-glow: rgba(46, 168, 255, .45);
+    --orange: #ff8a1f; --orange-deep: #ff5a1f; --orange-glow: rgba(255, 138, 31, .45);
+    --bad: #ff4d5e; --good: #2fd27a; --violet: #a78bfa; --teal: #3dd6c6;
+    --bronze: #d39563; --silver: #c3cee3; --gold: #f2c14e;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; color: var(--ink);
+    font: 15px/1.55 "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background:
+      radial-gradient(900px 600px at -10% -10%, rgba(27, 109, 255, .22), transparent 60%),
+      radial-gradient(900px 600px at 110% 0%, rgba(255, 90, 31, .18), transparent 60%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font: 13px ui-monospace, Consolas, monospace; color: #b9c6e4; background: rgba(255,255,255,.04);
+         padding: 1px 5px; border-radius: 5px; }
+  b.blue { color: var(--blue); } b.orange { color: var(--orange); }
+
+  header.top { position: sticky; top: 0; z-index: 10; display: flex; gap: 18px; align-items: center;
+               justify-content: space-between; flex-wrap: wrap; padding: 14px 32px;
+               background: rgba(7, 11, 20, .86); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; gap: 12px; align-items: center; }
+  .logo { width: 34px; height: 34px; border-radius: 10px; position: relative; overflow: hidden; flex: none;
+          background: linear-gradient(135deg, var(--blue-deep) 0 50%, var(--orange-deep) 50% 100%);
+          box-shadow: -5px 0 18px var(--blue-glow), 5px 0 18px var(--orange-glow); }
+  .logo::after { content: ""; position: absolute; inset: 7px; border-radius: 5px; background: var(--bg);
+                 box-shadow: inset 0 0 0 2px rgba(255,255,255,.85); }
+  .brand b { font-size: 16px; }
+  .brand span { display: block; font-size: 12px; color: var(--muted); }
+  nav { display: flex; gap: 6px; flex-wrap: wrap; }
+  nav a { font-size: 13px; font-weight: 600; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-2);
+          color: var(--muted); }
+  nav a:hover, nav a.active { color: var(--blue); border-color: var(--blue); text-decoration: none;
+                              box-shadow: 0 0 14px rgba(46,168,255,.25); }
+  nav a.back { color: var(--orange); border-color: rgba(255,138,31,.5); }
+
+  .hero { padding: 46px 32px 10px; max-width: 1640px; margin: 0 auto; }
+  .hero h1 { margin: 0; font-size: 40px; line-height: 1.1; letter-spacing: -.3px; }
+  .hero h1 .b { color: var(--blue); text-shadow: 0 0 24px var(--blue-glow); }
+  .hero h1 .o { color: var(--orange); text-shadow: 0 0 24px var(--orange-glow); }
+  .hero p { color: var(--muted); max-width: 980px; font-size: 17px; margin: 14px 0 0; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 20px; font-size: 13px; color: var(--muted); }
+  .legend i { display: inline-block; width: 22px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 7px; }
+  .legend .sw { width: 12px; height: 12px; border-radius: 3px; }
+
+  section.block { max-width: 1640px; margin: 0 auto; padding: 34px 32px 8px; scroll-margin-top: 70px; }
+  .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; color: var(--blue); }
+  .eyebrow.o { color: var(--orange); }
+  h2 { margin: 4px 0 6px; font-size: 28px; letter-spacing: -.2px; }
+  .lead { color: var(--muted); max-width: 1000px; margin: 0 0 18px; font-size: 16px; }
+
+  .card { background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--line);
+          border-radius: var(--radius); padding: 18px 20px; position: relative; min-width: 0; }
+  .card.glow-blue { border-color: rgba(46,168,255,.35); box-shadow: 0 10px 40px -18px var(--blue-glow); }
+  .card.glow-orange { border-color: rgba(255,138,31,.38); box-shadow: 0 10px 40px -18px var(--orange-glow); }
+  .stage { padding: 14px; overflow-x: auto; }
+  .stage svg { display: block; width: 100%; height: auto; }
+
+  /* SVG diagram pieces */
+  .node rect.box { fill: #0b1222; stroke: var(--line-2); stroke-width: 1.5; transition: all .25s; }
+  svg .title { fill: var(--ink); font-size: 17px; font-weight: 700; }
+  svg .line { fill: var(--muted); font-size: 13px; }
+  .node .tech { font: 12.5px ui-monospace, Consolas, monospace; }
+  .node .line { fill: var(--muted); font-size: 13px; }
+  .node .num { font-size: 13px; font-weight: 800; fill: #07101f; }
+  .node.data rect.box { stroke: rgba(46,168,255,.55); }
+  .node.data .tech { fill: var(--blue); }
+  .node.action rect.box { stroke: rgba(255,138,31,.6); }
+  .node.action .tech { fill: var(--orange); }
+  .node.human rect.box { stroke: rgba(255,138,31,.75); stroke-dasharray: 6 4; }
+  .node.human .tech { fill: var(--orange); }
+  .node.alert rect.box { stroke: rgba(255,77,94,.6); }
+  .node.alert .tech { fill: var(--bad); }
+  .node.report rect.box { stroke: rgba(167,139,250,.7); }
+  .node.report .tech { fill: var(--violet); }
+  .node.mail rect.box { stroke: rgba(255,138,31,.45); }
+  .node.mail .tech { fill: var(--orange); }
+  .node .badge { stroke: none; }
+  .node.data .badge { fill: var(--blue); }
+  .node.action .badge, .node.human .badge, .node.mail .badge { fill: var(--orange); }
+  .node.alert .badge { fill: var(--bad); }
+  .node.report .badge { fill: var(--violet); }
+  .edge { fill: none; stroke-width: 2.2; stroke-linecap: round; }
+  .edge.data { stroke: var(--blue); filter: drop-shadow(0 0 4px rgba(46,168,255,.6)); }
+  .edge.action { stroke: var(--orange); filter: drop-shadow(0 0 4px rgba(255,138,31,.6)); }
+  .edge.alert { stroke: var(--bad); }
+  .edge.mail { stroke: rgba(255,138,31,.55); stroke-dasharray: 3 6; }
+  .edge.flow { stroke-dasharray: 9 7; animation: flow 1.2s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -32; } }
+  .edge-label { font-size: 12.5px; font-weight: 700; paint-order: stroke; stroke: #070b14; stroke-width: 5px; }
+  .edge-label.data { fill: var(--blue); } .edge-label.action { fill: var(--orange); }
+  .edge-label.alert { fill: var(--bad); } .edge-label.mail { fill: #d9a36a; }
+  .zone { fill: rgba(255,255,255,.015); stroke: var(--line); stroke-dasharray: 4 6; }
+  .zone-label { fill: var(--faint); font-size: 12px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; }
+
+  /* story mode */
+  svg.story .node, svg.story .edge, svg.story .edge-label { opacity: .16; transition: opacity .35s; }
+  svg.story .on { opacity: 1 !important; }
+  svg.story .node.on rect.box { stroke-width: 3; filter: drop-shadow(0 0 14px rgba(46,168,255,.7)); }
+  svg.story .node.action.on rect.box, svg.story .node.human.on rect.box, svg.story .node.mail.on rect.box { filter: drop-shadow(0 0 14px rgba(255,138,31,.75)); }
+  svg.story .node.alert.on rect.box { filter: drop-shadow(0 0 14px rgba(255,77,94,.75)); }
+  svg.story .node.report.on rect.box { filter: drop-shadow(0 0 14px rgba(167,139,250,.75)); }
+  .story-bar { display: flex; gap: 14px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  .story-text { flex: 1; min-width: 320px; min-height: 52px; padding: 12px 16px; border-radius: 12px;
+                border: 1px solid var(--line-2); background: #0a1120; font-size: 16px; }
+  .story-text b { color: var(--blue); }
+  .story-step { font: 12px ui-monospace, Consolas, monospace; color: var(--faint); }
+  button { font: inherit; font-size: 14px; font-weight: 650; padding: 8px 15px; border-radius: 10px; cursor: pointer;
+           border: 1px solid var(--line-2); background: rgba(255,255,255,.03); color: var(--ink); }
+  button:hover { border-color: var(--blue); }
+  button.primary { border: 0; color: #1a0d00; background: linear-gradient(135deg, #ffb347, var(--orange) 50%, var(--orange-deep));
+                   box-shadow: 0 0 22px rgba(255,138,31,.45); }
+
+  .grid { display: grid; gap: 14px; }
+  .g3 { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .g4 { grid-template-columns: repeat(4, 1fr); }
+  @media (max-width: 1100px) { .g4 { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 700px) { .g4 { grid-template-columns: 1fr; } }
+  .steps9 { grid-template-columns: repeat(3, 1fr); }
+  @media (max-width: 1000px) { .steps9 { grid-template-columns: 1fr; } }
+  .g2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  .step h3, .card h3 { margin: 0 0 6px; font-size: 16px; display: flex; gap: 10px; align-items: center; }
+  .step p, .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  .step .n { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; flex: none;
+             background: var(--blue); color: #07101f; font-size: 13px; font-weight: 800; box-shadow: 0 0 14px var(--blue-glow); }
+  .step.o .n { background: var(--orange); box-shadow: 0 0 14px var(--orange-glow); }
+  .step .where { margin-top: 10px; font: 12px ui-monospace, Consolas, monospace; color: var(--faint); }
+
+  .decision { border-left: 4px solid var(--blue); }
+  .decision.o { border-left-color: var(--orange); }
+  .decision.r { border-left-color: var(--bad); }
+  .decision .tag { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+                   padding: 2px 8px; border-radius: 999px; margin-bottom: 8px; }
+  .decision dl { margin: 10px 0 0; display: grid; grid-template-columns: 92px 1fr; gap: 6px 10px; font-size: 14px; }
+  .decision dt { color: var(--faint); font-size: 12px; text-transform: uppercase; letter-spacing: .8px; padding-top: 2px; }
+  .decision dd { margin: 0; color: var(--ink); }
+  .callout { margin-top: 14px; padding: 14px 18px; border-radius: 12px; border: 1px solid rgba(46,168,255,.35);
+             background: rgba(46,168,255,.06); font-size: 15px; }
+  .callout.o { border-color: rgba(255,138,31,.45); background: rgba(255,138,31,.06); }
+
+  .concept .ico { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: none;
+                  font: 800 15px ui-monospace, Consolas, monospace; border: 1px solid; }
+  .concept h3 { gap: 12px; }
+  .concept .eg { margin-top: 10px; font: 12.5px ui-monospace, Consolas, monospace; color: var(--faint); }
+  pre.code { margin: 0; padding: 14px 16px; border-radius: 12px; background: #0a1120; border: 1px solid var(--line);
+             font: 13.5px/1.55 ui-monospace, Consolas, monospace; color: #c9d5f0; overflow-x: auto; }
+  pre.code .k { color: var(--blue); } pre.code .c { color: var(--faint); } pre.code .j { color: var(--orange); }
+  .arrow-mid { display: grid; place-items: center; color: var(--orange); font-size: 13px; font-weight: 700; text-align: center; }
+
+  /* lineage */
+  /* The lineage breaks out of the page width on wide screens, so its labels stay readable. */
+  .lineage-wrap { position: relative; --bleed: max(0px, calc((100vw - 1660px) / 2));
+                  margin-left: calc(-1 * var(--bleed)); margin-right: calc(-1 * var(--bleed)); }
+  .lin-node rect { fill: #0b1222; stroke-width: 1.5; transition: opacity .2s, stroke-width .2s; cursor: pointer; }
+  .lin-node text { font: 13px ui-monospace, Consolas, monospace; fill: var(--ink); pointer-events: none; }
+  .lin-node .kind { font: 700 10.5px "Segoe UI", system-ui, sans-serif; letter-spacing: 1px; }
+  .lin-edge { fill: none; stroke: rgba(46,168,255,.32); stroke-width: 1.4; transition: opacity .2s, stroke .2s; }
+  .lin-col { font: 700 13px "Segoe UI", system-ui, sans-serif; letter-spacing: 1.3px; text-transform: uppercase; }
+  svg.focus .lin-node, svg.focus .lin-edge { opacity: .12; }
+  svg.focus .lin-node.hi, svg.focus .lin-edge.hi { opacity: 1; }
+  svg.focus .lin-edge.hi { stroke: var(--blue); stroke-width: 2.4; filter: drop-shadow(0 0 4px rgba(46,168,255,.7)); }
+  svg.focus .lin-edge.hi.down { stroke: var(--orange); filter: drop-shadow(0 0 4px rgba(255,138,31,.7)); }
+  svg.focus .lin-node.sel rect { stroke-width: 3.5; }
+  .lin-info { margin-top: 12px; min-height: 78px; padding: 14px 18px; border-radius: 12px; background: #0a1120;
+              border: 1px solid var(--line-2); font-size: 15px; }
+  .lin-info .name { font: 700 15px ui-monospace, Consolas, monospace; }
+  .lin-info .meta { color: var(--faint); font-size: 13px; margin-top: 4px; }
+  .lin-info p { margin: 6px 0 0; color: var(--muted); }
+
+  .layers { display: flex; align-items: stretch; gap: 0; flex-wrap: wrap; margin-bottom: 16px; }
+  .layer { flex: 1; min-width: 170px; padding: 14px 16px; border: 1px solid var(--line-2); background: #0b1222; position: relative; }
+  .layer + .layer { margin-left: 26px; }
+  .layer + .layer::before { content: "➜"; position: absolute; left: -22px; top: 50%; transform: translateY(-50%);
+                            color: var(--blue); font-size: 16px; text-shadow: 0 0 10px var(--blue-glow); }
+  .layer:first-child { border-radius: 12px 0 0 12px; } .layer:last-child { border-radius: 0 12px 12px 0; }
+  .layer b { display: block; font-size: 15px; }
+  .layer span { display: block; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+  .layer code { font-size: 11.5px; }
+
+  .links { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  .link { display: block; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line); background: rgba(7, 11, 20, .5); color: var(--ink); }
+  .link:hover { text-decoration: none; border-color: var(--blue); box-shadow: 0 0 18px -4px var(--blue-glow); }
+  .link b { display: block; font-size: 15px; }
+  .link small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+  .link span { display: block; font: 11.5px ui-monospace, Consolas, monospace; color: var(--faint); margin-top: 6px; }
+  footer { max-width: 1640px; margin: 0 auto; padding: 30px 32px 50px; color: var(--faint); font-size: 13px; }
+
+  @media (prefers-reduced-motion: reduce) { .edge.flow { animation: none; } html { scroll-behavior: auto; } }
+  @media (max-width: 800px) { .hero h1 { font-size: 30px; } header.top, .hero, section.block { padding-left: 16px; padding-right: 16px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo" aria-hidden="true"></div>
+    <div><b>How the pipeline works</b><span>Card Authorization Pipeline · all data is fictional</span></div>
+  </div>
+  <nav aria-label="Sections">
+    <a href="#flow">1 · Flow</a>
+    <a href="#dag">2 · Airflow DAG</a>
+    <a href="#decisions">3 · Decisions</a>
+    <a href="#dbt">4 · dbt explained</a>
+    <a href="#lineage">5 · Lineage</a>
+    <a href="#git">6 · Git flow</a>
+    <a href="#tools">7 · Live tools</a>
+    <a class="back" href="/">← Control panel</a>
+  </nav>
+</header>
+
+<div class="hero">
+  <h1>From a <span class="b">daily file</span> to a <span class="o">published report</span></h1>
+  <p>Every day, one batch of fictional card authorizations for the previous day (D−1) travels through the pipeline. It is validated, loaded, cleaned, checked, approved by a person when the volume looks wrong, and only then published to Tableau. Every step leaves an audit row, and every problem sends an email.</p>
+  <div class="legend">
+    <span><i style="background:var(--blue);box-shadow:0 0 8px var(--blue)"></i>Data moving</span>
+    <span><i style="background:var(--orange);box-shadow:0 0 8px var(--orange)"></i>Action or decision</span>
+    <span><i style="background:repeating-linear-gradient(90deg,var(--orange) 0 4px,transparent 4px 8px)"></i>Email to the test inbox</span>
+    <span><i style="background:var(--bad)"></i>Blocked</span>
+    <span><i class="sw" style="background:var(--violet)"></i>Reporting</span>
+  </div>
+</div>
+
+<!-- 1. End-to-end flow -->
+<section class="block" id="flow">
+  <div class="eyebrow">1 · End to end</div>
+  <h2>The journey of one batch</h2>
+  <p class="lead">Press <b class="orange">Play the story</b> to walk through it step by step (arrow keys work too). Blue lines carry data; orange lines are decisions and actions.</p>
+  <div class="card glow-blue stage">
+    <svg id="flow-svg" viewBox="0 0 1600 640" role="img" aria-label="End-to-end pipeline flow"></svg>
+    <div class="story-bar">
+      <button class="primary" id="story-play">▶ Play the story</button>
+      <button id="story-prev" aria-label="Previous step">◀</button>
+      <button id="story-next" aria-label="Next step">▶</button>
+      <button id="story-all">Show all</button>
+      <div class="story-text" id="story-text">The whole pipeline at a glance. Start the story to follow one batch.</div>
+      <span class="story-step" id="story-step"></span>
+    </div>
+  </div>
+
+  <div class="grid steps9" style="margin-top:16px">
+    <div class="card step"><h3><span class="n">1</span>Generator</h3><p>Creates a realistic, fictional day of authorizations (hour × brand × variant × response code), with holidays, Black Friday and test scenarios such as low volume or broken files.</p><div class="where">generator.py</div></div>
+    <div class="card step"><h3><span class="n">2</span>Ingestion API</h3><p>Receives the batch over HTTP and checks it against the JSON contract (v2). A file that breaks the contract is refused on the spot with HTTP 422.</p><div class="where">ingestion_api.py · :8000 · POST /batches</div></div>
+    <div class="card step"><h3><span class="n">3</span>Landing zone</h3><p>The complete file is written once, then the API tells Airflow a batch has arrived (batch ID + SHA-256). Sending the same file again is a safe replay.</p><div class="where">landing/&lt;batch_id&gt;.json · landing.py · airflow_trigger.py</div></div>
+    <div class="card step"><h3><span class="n">4</span>Bronze + audit</h3><p>Airflow loads the file as it is into PostgreSQL: one row per record, recounted against the manifest. Every attempt is written to the audit, success or failure.</p><div class="where">bronze.authorization_records · audit.batch_loads</div></div>
+    <div class="card step"><h3><span class="n">5</span>Silver with dbt</h3><p>dbt cleans and enriches the records. A batch with any bad record goes to quarantine as a whole; good batches become Silver. Critical tests must pass.</p><div class="where">dbt build --exclude tag:gold</div></div>
+    <div class="card step o"><h3><span class="n">6</span>Quality gate</h3><p>Decides the batch's fate: <b class="blue">accepted</b>, <b class="orange">pending review</b> (volume ≤ 30% of a comparable day) or <b style="color:var(--bad)">rejected</b>. The decision is audited.</p><div class="where">audit.batch_quality_results</div></div>
+    <div class="card step o"><h3><span class="n">7</span>Human review</h3><p>Low volume may be real or a partial extract, so a person approves or rejects it in the Airflow UI. Only an approved batch moves on.</p><div class="where">HITLOperator · audit.batch_reviews</div></div>
+    <div class="card step"><h3><span class="n">8</span>Gold publication</h3><p>dbt builds the star schema and the report views from accepted batches only. The decline rate is compared with the rule in effect on that date (70%, then 60% from Feb 2027).</p><div class="where">dbt build --select tag:gold · audit.batch_publications</div></div>
+    <div class="card step"><h3><span class="n">9</span>Tableau</h3><p>Reads the <code>gold</code> schema with a read-only login: the Daily Authorizations report and the Pipeline Health dashboard.</p><div class="where">tableau_reader · gold.rpt_*</div></div>
+  </div>
+</section>
+
+<!-- 2. Airflow DAG -->
+<section class="block" id="dag">
+  <div class="eyebrow">2 · Orchestration</div>
+  <h2>Inside Airflow: the tasks of one run</h2>
+  <p class="lead">The DAG <code>authorization_batch_bronze</code> has no schedule: each arriving batch starts one run. Each task writes something you can inspect afterwards. A second DAG runs every morning to make sure yesterday's batch actually showed up.</p>
+  <div class="card glow-orange stage">
+    <svg id="dag-svg" viewBox="0 0 1600 470" role="img" aria-label="Airflow tasks"></svg>
+  </div>
+</section>
+
+<!-- 3. Decisions -->
+<section class="block" id="decisions">
+  <div class="eyebrow o">3 · Rules</div>
+  <h2>Bad data blocks. Strange but valid data alerts.</h2>
+  <p class="lead">The pipeline separates two kinds of problems. A broken load must never reach the report, so the previous published day stays on screen. A business anomaly in valid data is real information, so it is published and flagged.</p>
+  <div class="grid g4">
+    <div class="card decision r"><span class="tag" style="background:rgba(255,77,94,.15);color:var(--bad)">Invalid load</span>
+      <h3>Rejected</h3>
+      <dl><dt>Detects</dt><dd>File does not reconcile with its manifest, a broken contract, duplicate keys, unknown codes, approved with zero amount…</dd>
+          <dt>Effect</dt><dd>Quarantined. Not published. Yesterday's report stays.</dd>
+          <dt>Email</dt><dd>Rejected load</dd></dl></div>
+    <div class="card decision o"><span class="tag" style="background:rgba(255,138,31,.15);color:var(--orange)">Low volume</span>
+      <h3>Pending review</h3>
+      <dl><dt>Detects</dt><dd>Volume ≤ 30% of the median of up to 8 comparable days (same weekday; Sundays and holidays together).</dd>
+          <dt>Effect</dt><dd>Waits for a person in Airflow. Approve → published. Reject → stays out.</dd>
+          <dt>Email</dt><dd>Pending review</dd></dl></div>
+    <div class="card decision"><span class="tag" style="background:rgba(46,168,255,.15);color:var(--blue)">Decline spike</span>
+      <h3>Published with alert</h3>
+      <dl><dt>Detects</dt><dd>Valid data whose decline rate is above the rule in effect: 70% until 2027-01-31, 60% from 2027-02-01.</dd>
+          <dt>Effect</dt><dd>Published. Report title: “Possible authorization issue”.</dd>
+          <dt>Email</dt><dd>Operational anomaly published</dd></dl></div>
+    <div class="card decision"><span class="tag" style="background:rgba(255,255,255,.06);color:var(--muted)">Transient failure</span>
+      <h3>Retried</h3>
+      <dl><dt>Detects</dt><dd>A retryable error, such as the database being briefly down.</dd>
+          <dt>Effect</dt><dd>Airflow retries; a failure is reported only when retries run out.</dd>
+          <dt>Email</dt><dd>Permanent failure</dd></dl></div>
+  </div>
+  <div class="callout"><b class="blue">decline rate</b> = declined ÷ (approved + declined). Timeouts are reported separately. The threshold is a <b class="orange">versioned rule</b> in the dbt seed <code>alert_rules.csv</code>: reprocessing an old day always applies the rule of that day, never today's.</div>
+</section>
+
+<!-- 4. dbt -->
+<section class="block" id="dbt">
+  <div class="eyebrow">4 · dbt, plainly</div>
+  <h2>What dbt actually does here</h2>
+  <p class="lead">dbt is a tool that turns <b class="blue">SELECT queries saved as files</b> into tables and views inside PostgreSQL, builds them in the right order, and tests the result. It does not move data between servers and it does not run on a schedule by itself: Airflow calls it. Python loads Bronze; dbt does everything from Silver to Gold.</p>
+
+  <div class="grid g2">
+    <div>
+      <div style="font-size:13px;color:var(--faint);margin-bottom:6px">You write this · <code>dbt/models/silver/daily_summary.sql</code></div>
+<pre class="code"><span class="c">-- just a SELECT; no CREATE TABLE, no INSERT</span>
+<span class="k">select</span>
+    reference_date,
+    <span class="k">sum</span>(authorization_count) <span class="k">as</span> total_count,
+    ...
+<span class="k">from</span> <span class="j">{{ ref('authorizations') }}</span>
+<span class="k">group by</span> reference_date, batch_id</pre>
+    </div>
+    <div>
+      <div style="font-size:13px;color:var(--faint);margin-bottom:6px">dbt runs this in PostgreSQL</div>
+<pre class="code"><span class="k">create table</span> silver.daily_summary <span class="k">as</span>
+<span class="k">select</span>
+    reference_date,
+    <span class="k">sum</span>(authorization_count) <span class="k">as</span> total_count,
+    ...
+<span class="k">from</span> <span class="j">silver.authorizations</span>
+<span class="k">group by</span> reference_date, batch_id</pre>
+    </div>
+  </div>
+  <div class="callout o"><b class="orange">ref()</b> is the key idea. Writing <code>{{ ref('authorizations') }}</code> means “I depend on that model”. dbt collects every ref and draws the dependency graph, the <b class="blue">lineage</b>. That is how it knows to build <code>authorizations</code> before <code>daily_summary</code>, and it is the graph you see in section 5 and in dbt docs.</div>
+
+  <h3 style="margin:26px 0 12px;font-size:18px">The six building blocks</h3>
+  <div class="grid g3">
+    <div class="card concept"><h3><span class="ico" style="color:var(--bronze);border-color:var(--bronze)">S</span>Source</h3>
+      <p>A table that someone else fills. dbt only reads it. Here Python writes them: the Bronze records and the audit tables.</p>
+      <div class="eg">source('bronze', 'authorization_records')</div></div>
+    <div class="card concept"><h3><span class="ico" style="color:var(--teal);border-color:var(--teal)">CSV</span>Seed</h3>
+      <p>A small CSV kept in Git and loaded as a table: reference data that changes by commit, not by batch. Holidays, response codes, brands, variants and the alert rules.</p>
+      <div class="eg">dbt/seeds/*.csv → schema reference</div></div>
+    <div class="card concept"><h3><span class="ico" style="color:var(--blue);border-color:var(--blue)">M</span>Model</h3>
+      <p>One <code>.sql</code> file = one table or view. Silver and the Gold facts and dimensions are tables; the report and health views are views, always up to date.</p>
+      <div class="eg">dbt/models/{silver,gold}/*.sql</div></div>
+    <div class="card concept"><h3><span class="ico" style="color:var(--good);border-color:var(--good)">✓</span>Test</h3>
+      <p>A query that must return zero rows. Generic tests sit in the <code>.yml</code> files (unique, not null, accepted values, relationships). Custom ones live in <code>dbt/tests/</code>, e.g. “every Bronze record is in Silver or in quarantine, never both”.</p>
+      <div class="eg">severity: error · tag: critical</div></div>
+    <div class="card concept"><h3><span class="ico" style="color:var(--orange);border-color:var(--orange)">#</span>Tag</h3>
+      <p>A label used to pick what to build. <code>gold</code> marks the published layer, <code>health</code> the pipeline-health views, <code>critical</code> the blocking tests.</p>
+      <div class="eg">--select tag:gold · --exclude tag:gold</div></div>
+    <div class="card concept"><h3><span class="ico" style="color:var(--violet);border-color:var(--violet)">{ }</span>Macro</h3>
+      <p>Reusable SQL. The most important one is a guard: dbt refuses to run unless the database is <code>autorizacoes_dev</code>, <code>autorizacoes_prod</code> or the CI database.</p>
+      <div class="eg">assert_allowed_database()</div></div>
+  </div>
+
+  <h3 style="margin:26px 0 12px;font-size:18px">One command, two moments: <code>dbt build</code></h3>
+  <div class="grid g2">
+    <div class="card glow-blue step"><h3><span class="n">5</span>build_silver · right after Bronze</h3>
+      <p><code>dbt build --exclude tag:gold</code> loads the seeds, builds Silver and quarantine, and runs their tests, in lineage order. If a critical test fails, everything downstream is skipped and nothing is published.</p></div>
+    <div class="card glow-orange step o"><h3><span class="n">8</span>publish_gold · only after the batch is accepted</h3>
+      <p><code>dbt build --select tag:gold</code> rebuilds the Gold tables and views from accepted batches only (<code>published_batches</code>), then runs the Gold tests: reconciliation with Silver, complete report grids, summary figures.</p></div>
+  </div>
+  <p class="lead" style="margin-top:14px">“build” = seed + run + test together, node by node. Splitting it in two is what lets the quality gate and the human review sit between Silver and Gold.</p>
+</section>
+
+<!-- 5. Lineage -->
+<section class="block" id="lineage">
+  <div class="eyebrow">5 · Lineage</div>
+  <h2>Where every table comes from</h2>
+  <div class="layers">
+    <div class="layer" style="border-color:rgba(211,149,99,.6)"><b style="color:var(--bronze)">Bronze + audit</b><span>Raw rows as delivered, and the log of every load and decision. Written by Python.</span></div>
+    <div class="layer" style="border-color:rgba(61,214,198,.5)"><b style="color:var(--teal)">Reference</b><span>Seeds: calendar, codes, brands, variants, alert rules.</span></div>
+    <div class="layer" style="border-color:rgba(195,206,227,.5)"><b style="color:var(--silver)">Silver</b><span>Clean, typed, checked. Bad batches go to quarantine.</span></div>
+    <div class="layer" style="border-color:rgba(242,193,78,.55)"><b style="color:var(--gold)">Gold</b><span>Star schema + report and health views. Accepted batches only.</span></div>
+    <div class="layer" style="border-color:rgba(167,139,250,.6)"><b style="color:var(--violet)">Tableau</b><span>Two dashboards over <code>gold</code>, read-only.</span></div>
+  </div>
+  <p class="lead">Model-level lineage, built from every <code>ref()</code> and <code>source()</code> in the project. <b class="blue">Hover or click a box</b>: its ancestors light up in blue and everything that depends on it in orange.</p>
+  <div class="card glow-blue stage lineage-wrap">
+    <svg id="lin-svg" role="img" aria-label="dbt model lineage"></svg>
+    <div class="lin-info" id="lin-info"><span class="name">Pick a model</span><p>Try <code>fct_daily_authorizations</code>: it is the heart of the report, fed by the accepted authorizations and the alert rules.</p></div>
+  </div>
+</section>
+
+<!-- 6. Git flow -->
+<section class="block" id="git">
+  <div class="eyebrow o">6 · Change management</div>
+  <h2>How a change reaches main</h2>
+  <p class="lead">Code follows its own promotion path, separate from the data. Every change goes through a pull request, is tested by GitHub Actions on throwaway data, and reaches <code>main</code> only with the owner's approval.</p>
+  <div class="card glow-orange stage">
+    <svg id="git-svg" viewBox="0 0 1600 430" role="img" aria-label="Git branching flow"></svg>
+  </div>
+  <div class="grid g4" style="margin-top:16px">
+    <div class="card step"><h3><span class="n">1</span>Branch</h3><p>One branch per roadmap stage, with a descriptive name, created from <code>develop</code>. Fixes during the stage are new commits on the same branch.</p><div class="where">claude/&lt;what-it-does&gt;</div></div>
+    <div class="card step"><h3><span class="n">2</span>PR to develop + CI</h3><p>GitHub Actions runs the unit tests on Windows (Python 3.12) and Ubuntu (3.14), and Bronze → Silver → Gold with dbt on a disposable PostgreSQL 18.</p><div class="where">.github/workflows/tests.yml</div></div>
+    <div class="card step"><h3><span class="n">3</span>Merge when green</h3><p>With CI green the PR is merged into <code>develop</code>, which is tested against <code>autorizacoes_dev</code>. The source branch is then deleted.</p><div class="where">develop ↔ autorizacoes_dev</div></div>
+    <div class="card step o"><h3><span class="n">4</span>Promotion to main</h3><p>One separate PR <code>develop → main</code> per stage. CI runs again, and it is merged only after the owner says OK.</p><div class="where">main ↔ autorizacoes_prod</div></div>
+  </div>
+  <div class="callout">Kept out of Git on purpose: credentials, generated batches, quarantined files, Tableau workbooks and extracts. GitHub holds only code, SQL, tests, example settings and docs.</div>
+</section>
+
+<!-- 7. Live tools -->
+<section class="block" id="tools">
+  <div class="eyebrow">7 · See it live</div>
+  <h2>Where to look while it runs</h2>
+  <div class="links" id="tool-links"></div>
+</section>
+
+<footer>Card Authorization Pipeline · portfolio project · all data is fictional · <a href="/">back to the control panel</a></footer>
+
+<script>
+const SVGNS = "http://www.w3.org/2000/svg";
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function text(parent, x, y, str, cls, extra = {}) {
+  const t = el("text", { x, y, class: cls, ...extra }, parent);
+  t.textContent = str;
+  return t;
+}
+
+/* Shared drawing for the flow, DAG and Git diagrams. */
+function drawNodes(svg, nodes) {
+  const byId = {};
+  for (const n of nodes) {
+    const g = el("g", { class: `node ${n.kind}`, "data-id": n.id }, svg);
+    el("rect", { class: "box", x: n.x, y: n.y, width: n.w, height: n.h, rx: 14 }, g);
+    let tx = n.x + 18;
+    if (n.num) {
+      el("circle", { class: "badge", cx: n.x + 28, cy: n.y + 28, r: 14 }, g);
+      text(g, n.x + 28, n.y + 33, n.num, "num", { "text-anchor": "middle" });
+      tx = n.x + 52;
+    }
+    text(g, tx, n.y + 33, n.title, "title");
+    let y = n.y + 56;
+    if (n.tech) { text(g, n.x + 18, y, n.tech, "tech"); y += 21; }
+    for (const line of n.lines || []) { text(g, n.x + 18, y, line, "line"); y += 18; }
+    byId[n.id] = g;
+  }
+  return byId;
+}
+function drawEdges(svg, edges) {
+  const list = [];
+  for (const e of edges) {
+    const g = el("g", { "data-edge": e.id || "" }, svg);
+    const p = el("path", { d: e.d, class: `edge ${e.kind}${e.kind === "mail" ? "" : " flow"}`, "marker-end": `url(#arrow-${e.kind})` }, g);
+    if (e.label) text(g, e.lx, e.ly, e.label, `edge-label ${e.kind}`, { "text-anchor": e.anchor || "middle" });
+    list.push({ ...e, g, p });
+  }
+  return list;
+}
+function defs(svg) {
+  const d = el("defs", {}, svg);
+  const colors = { data: "#2ea8ff", action: "#ff8a1f", alert: "#ff4d5e", mail: "#c98a4f" };
+  for (const [k, c] of Object.entries(colors)) {
+    const m = el("marker", { id: `arrow-${k}`, viewBox: "0 0 10 10", refX: 8, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, d);
+    el("path", { d: "M0,0 L10,5 L0,10 z", fill: c }, m);
+  }
+}
+function zone(svg, x, y, w, h, label) {
+  el("rect", { class: "zone", x, y, width: w, height: h, rx: 18 }, svg);
+  text(svg, x + 16, y + 22, label, "zone-label");
+}
+
+/* 1. Flow */
+const flowNodes = [
+  { id: "gen", num: 1, x: 30, y: 80, w: 250, h: 118, kind: "data", title: "Generator", tech: "generator.py", lines: ["Fictional D−1 batch", "+ manifest (totals, hash)"] },
+  { id: "api", num: 2, x: 340, y: 80, w: 250, h: 118, kind: "action", title: "Ingestion API", tech: "FastAPI · :8000", lines: ["Validates contract v2", "Bad file → HTTP 422"] },
+  { id: "land", num: 3, x: 650, y: 80, w: 250, h: 118, kind: "data", title: "Landing zone", tech: "landing/<batch_id>.json", lines: ["Written once, complete", "Then notifies Airflow"] },
+  { id: "bronze", num: 4, x: 1000, y: 80, w: 270, h: 118, kind: "data", title: "Bronze + audit", tech: "bronze · audit", lines: ["Rows as delivered", "Every load attempt logged"] },
+  { id: "silver", num: 5, x: 1320, y: 80, w: 250, h: 118, kind: "data", title: "Silver (dbt)", tech: "silver · quarantine", lines: ["Cleaned and tested", "Bad batch → quarantine"] },
+  { id: "gate", num: 6, x: 1320, y: 300, w: 250, h: 118, kind: "action", title: "Quality gate", tech: "evaluate_quality", lines: ["accepted · pending_review", "· rejected  (audited)"] },
+  { id: "review", num: 7, x: 1000, y: 470, w: 270, h: 118, kind: "human", title: "Human review", tech: "Airflow UI · HITL", lines: ["Low volume: a person", "approves or rejects"] },
+  { id: "gold", num: 8, x: 650, y: 300, w: 290, h: 118, kind: "data", title: "Gold publication (dbt)", tech: "gold · tag:gold", lines: ["Star schema + report views", "Decline rate vs rule in effect"] },
+  { id: "tableau", num: 9, x: 30, y: 300, w: 270, h: 118, kind: "report", title: "Tableau", tech: "tableau_reader (read-only)", lines: ["Daily Authorizations", "Pipeline Health"] },
+  { id: "rejected", x: 1340, y: 500, w: 230, h: 90, kind: "alert", title: "Not published", tech: "rejected", lines: ["Previous day stays live"] },
+  { id: "mail", x: 340, y: 470, w: 250, h: 118, kind: "mail", title: "Test inbox", tech: "Mailpit · :8025", lines: ["Rejected · Pending review", "Anomaly · Permanent failure"] },
+];
+const flowEdges = [
+  { id: "e-gen-api", kind: "data", d: "M280,139 L334,139" },
+  { id: "e-api-land", kind: "data", d: "M590,139 L644,139" },
+  { id: "e-land-bronze", kind: "action", d: "M900,139 L994,139", label: "trigger DAG", lx: 947, ly: 128 },
+  { id: "e-bronze-silver", kind: "data", d: "M1270,139 L1314,139" },
+  { id: "e-silver-gate", kind: "action", d: "M1445,198 L1445,294", label: "critical tests pass", lx: 1452, ly: 252, anchor: "start" },
+  { id: "e-gate-gold", kind: "data", d: "M1320,345 L946,345", label: "accepted", lx: 1133, ly: 334 },
+  { id: "e-gate-review", kind: "action", d: "M1360,418 C1360,480 1320,529 1276,529", label: "low volume", lx: 1352, ly: 466, anchor: "end" },
+  { id: "e-review-gold", kind: "action", d: "M1000,529 C900,529 880,470 880,424", label: "approved", lx: 935, ly: 512 },
+  { id: "e-gate-rejected", kind: "alert", d: "M1500,418 L1500,494", label: "invalid", lx: 1508, ly: 462, anchor: "start" },
+  { id: "e-gold-tableau", kind: "data", d: "M650,359 L306,359", label: "published day", lx: 478, ly: 348 },
+  { id: "e-gate-mail", kind: "mail", d: "M1455,590 L1455,618 L465,618 L465,594", label: "rejected load", lx: 1100, ly: 610 },
+  { id: "e-gold-mail", kind: "mail", d: "M700,418 C680,450 620,480 596,520", label: "decline alert", lx: 690, ly: 470, anchor: "start" },
+  { id: "e-review-mail", kind: "mail", d: "M1000,560 L596,560", label: "pending review / rejected by reviewer", lx: 800, ly: 552 },
+];
+const flowSvg = document.getElementById("flow-svg");
+defs(flowSvg);
+zone(flowSvg, 10, 30, 920, 200, "Arrival · Python");
+zone(flowSvg, 980, 30, 610, 200, "Load and clean · Airflow + dbt");
+zone(flowSvg, 630, 260, 960, 360, "Decide and publish");
+const flowEdgeList = drawEdges(flowSvg, flowEdges);
+const flowNodeMap = drawNodes(flowSvg, flowNodes);
+
+const STORY = [
+  { nodes: ["gen"], edges: [], text: "<b>1 · Generator.</b> Creates one fictional day (D−1): every hour × brand × variant × response code, plus a manifest with totals and a SHA-256 hash." },
+  { nodes: ["gen", "api"], edges: ["e-gen-api"], text: "<b>2 · Ingestion API.</b> Receives the batch and checks the JSON contract. A broken file is refused right away with HTTP 422 and never lands." },
+  { nodes: ["api", "land"], edges: ["e-api-land"], text: "<b>3 · Landing zone.</b> The complete file is written once. Only then does the API call Airflow with the batch ID and hash." },
+  { nodes: ["land", "bronze"], edges: ["e-land-bronze"], text: "<b>4 · Bronze + audit.</b> Airflow's first task loads the rows as they are, recounts them against the manifest and logs the attempt in audit.batch_loads." },
+  { nodes: ["bronze", "silver"], edges: ["e-bronze-silver"], text: "<b>5 · Silver with dbt.</b> dbt cleans and enriches the records and runs the critical tests. One bad record sends the whole batch to quarantine." },
+  { nodes: ["silver", "gate"], edges: ["e-silver-gate"], text: "<b>6 · Quality gate.</b> Is the batch valid? Is its volume normal compared with similar days? The answer is written to audit.batch_quality_results." },
+  { nodes: ["gate", "rejected", "mail"], edges: ["e-gate-rejected", "e-gate-mail"], text: "<b>Invalid?</b> The batch is rejected and stays out of Gold, so the report keeps showing the last good day. A “Rejected load” email goes to the test inbox." },
+  { nodes: ["gate", "review", "mail"], edges: ["e-gate-review", "e-review-mail"], text: "<b>7 · Low volume?</b> It might be real or a partial extract, so a person decides in the Airflow UI. A “Pending review” email links straight to the decision." },
+  { nodes: ["gate", "review", "gold"], edges: ["e-gate-gold", "e-review-gold"], text: "<b>8 · Gold publication.</b> Accepted (or approved) batches only. dbt rebuilds the star schema and report views and compares the decline rate with the rule in effect on that date." },
+  { nodes: ["gold", "mail"], edges: ["e-gold-mail"], text: "<b>Decline spike?</b> Valid data is still published, with “Possible authorization issue” in the report title and an “Operational anomaly published” email." },
+  { nodes: ["gold", "tableau"], edges: ["e-gold-tableau"], text: "<b>9 · Tableau.</b> Reads the gold schema through a read-only login: the Daily Authorizations report and the Pipeline Health dashboard." },
+];
+let storyIndex = -1, storyTimer = null;
+function showStory(i) {
+  storyIndex = i;
+  const s = STORY[i];
+  flowSvg.classList.add("story");
+  for (const [id, g] of Object.entries(flowNodeMap)) g.classList.toggle("on", s.nodes.includes(id));
+  for (const e of flowEdgeList) e.g.classList.toggle("on", s.edges.includes(e.id));
+  for (const e of flowEdgeList) e.g.querySelectorAll("*").forEach((c) => c.classList.toggle("on", s.edges.includes(e.id)));
+  document.getElementById("story-text").innerHTML = s.text;
+  document.getElementById("story-step").textContent = `${i + 1} / ${STORY.length}`;
+}
+function showAll() {
+  stopStory();
+  storyIndex = -1;
+  flowSvg.classList.remove("story");
+  document.getElementById("story-text").textContent = "The whole pipeline at a glance. Start the story to follow one batch.";
+  document.getElementById("story-step").textContent = "";
+}
+function stopStory() {
+  clearInterval(storyTimer); storyTimer = null;
+  document.getElementById("story-play").textContent = "▶ Play the story";
+}
+document.getElementById("story-play").onclick = () => {
+  if (storyTimer) return stopStory();
+  showStory(storyIndex >= STORY.length - 1 ? 0 : storyIndex + 1);
+  document.getElementById("story-play").textContent = "❚❚ Pause";
+  storyTimer = setInterval(() => {
+    if (storyIndex >= STORY.length - 1) { stopStory(); return; }
+    showStory(storyIndex + 1);
+  }, 5500);
+};
+document.getElementById("story-next").onclick = () => { stopStory(); showStory(Math.min(storyIndex + 1, STORY.length - 1)); };
+document.getElementById("story-prev").onclick = () => { stopStory(); showStory(Math.max(storyIndex - 1, 0)); };
+document.getElementById("story-all").onclick = showAll;
+document.addEventListener("keydown", (ev) => {
+  if (ev.target.closest("input, textarea")) return;
+  const r = flowSvg.getBoundingClientRect();
+  if (r.bottom < 0 || r.top > innerHeight) return;
+  if (ev.key === "ArrowRight") { ev.preventDefault(); document.getElementById("story-next").click(); }
+  if (ev.key === "ArrowLeft") { ev.preventDefault(); document.getElementById("story-prev").click(); }
+  if (ev.key === "Escape") showAll();
+});
+
+/* 2. Airflow DAG */
+const dagSvg = document.getElementById("dag-svg");
+defs(dagSvg);
+zone(dagSvg, 10, 20, 1580, 330, "DAG authorization_batch_bronze · one run per arriving batch");
+zone(dagSvg, 10, 370, 1580, 90, "DAG authorization_arrival_check · every day 07:00 (São Paulo)");
+drawEdges(dagSvg, [
+  { kind: "action", d: "M196,150 L224,150" },
+  { kind: "data", d: "M440,150 L468,150" },
+  { kind: "data", d: "M694,150 L722,150" },
+  { kind: "data", d: "M948,150 L1132,150", label: "accepted", lx: 1040, ly: 139 },
+  { kind: "action", d: "M835,206 C835,262 860,280 900,280", label: "low volume", lx: 845, ly: 252, anchor: "start" },
+  { kind: "action", d: "M1110,280 L1138,280" },
+  { kind: "action", d: "M1250,250 C1250,225 1250,215 1250,212" },
+  { kind: "data", d: "M1358,150 L1386,150" },
+  { kind: "alert", d: "M948,182 C990,200 1000,230 1000,232", label: "rejected → stop", lx: 1012, ly: 232, anchor: "start" },
+]);
+drawNodes(dagSvg, [
+  { id: "t0", x: 30, y: 94, w: 166, h: 112, kind: "action", title: "API trigger", tech: "REST /dagRuns", lines: ["batch_id + hash"] },
+  { id: "t1", x: 230, y: 94, w: 210, h: 112, kind: "data", title: "load_bronze", tech: "Python", lines: ["→ bronze records", "→ audit.batch_loads"] },
+  { id: "t2", x: 474, y: 94, w: 220, h: 112, kind: "data", title: "build_silver", tech: "dbt build --exclude gold", lines: ["→ silver · quarantine", "critical tests"] },
+  { id: "t3", x: 728, y: 94, w: 220, h: 112, kind: "action", title: "evaluate_quality", tech: "branch", lines: ["→ batch_quality_results", "emails on reject/review"] },
+  { id: "t4", x: 900, y: 250, w: 210, h: 92, kind: "human", title: "review_low_volume", tech: "HITLOperator", lines: ["Approve / Reject"] },
+  { id: "t5", x: 1144, y: 250, w: 214, h: 92, kind: "action", title: "record_review", tech: "short circuit", lines: ["→ audit.batch_reviews"] },
+  { id: "t6", x: 1138, y: 94, w: 220, h: 112, kind: "action", title: "ready_for_publication", tech: "gate", lines: ["only accepted loads", "reach this task"] },
+  { id: "t7", x: 1392, y: 94, w: 186, h: 112, kind: "data", title: "publish_gold", tech: "dbt build tag:gold", lines: ["→ gold · alert email", "→ batch_publications"] },
+  { id: "a1", x: 30, y: 400, w: 1548, h: 50, kind: "data", title: "check_previous_day", tech: "", lines: [] },
+]);
+text(dagSvg, 250, 431, "Did yesterday's batch arrive, load and publish? → audit.arrival_checks  ·  complete · incomplete · pending_review · rejected · not_loaded · missing  ·  email when something is wrong", "line");
+
+/* 4/5. Lineage */
+const LIN = [
+  // [name, column, kind, description, parents]
+  ["authorization_records", 0, "source", "Bronze rows exactly as delivered, one per record. Loaded by Python (load_bronze).", []],
+  ["batch_loads", 0, "source", "Audit: every Bronze load attempt with declared and loaded totals.", []],
+  ["batch_quality_results", 0, "source", "Audit: every quality decision (accepted, pending_review, rejected). The latest one per batch decides publication.", []],
+  ["batch_reviews", 0, "source", "Audit: each reviewer's answer for a low-volume batch.", []],
+  ["batch_publications", 0, "source", "Audit: each Gold publication, with the decline rate, rule version and alert status.", []],
+  ["arrival_checks", 0, "source", "Audit: the 07:00 check of whether D−1 arrived and was published.", []],
+  ["holidays", 0, "seed", "Seed: 2026 holidays and the 2027 demo holidays (Carnival on Feb 8–9).", []],
+  ["response_codes", 0, "seed", "Seed: fictional response codes and the status each one implies.", []],
+  ["card_variants", 0, "seed", "Seed: card variants and their report labels.", []],
+  ["card_brands", 0, "seed", "Seed: card brands and their display order.", []],
+  ["alert_rules", 0, "seed", "Seed: the versioned decline-rate rule. v1 = 70% until 2027-01-31, v2 = 60% from 2027-02-01.", []],
+  ["int_authorization_records_checked", 1, "silver", "Every Bronze record with its own check results: unknown codes, status mismatches, zero amounts, duplicates…", ["authorization_records", "response_codes", "card_variants"]],
+  ["calendar_days", 1, "silver", "One row per day of 2026–2027: weekday, holiday, business day, comparison group and calendar events.", ["holidays"]],
+  ["int_batch_checks", 2, "silver", "One row per batch: does it reconcile with its audited manifest, and does it have any bad record?", ["int_authorization_records_checked", "batch_loads"]],
+  ["authorizations", 3, "silver", "The clean Silver table: every record of valid batches, enriched with labels, amounts by status and calendar attributes.", ["int_authorization_records_checked", "int_batch_checks", "calendar_days"]],
+  ["authorization_quarantine", 3, "silver", "Every record of invalid batches, with its own reasons (or batch_rejected when the record itself is fine).", ["int_authorization_records_checked", "int_batch_checks"]],
+  ["batch_quality", 3, "silver", "One row per batch: totals, quarantined rows, missing hours, rejection reasons and valid/invalid status.", ["int_batch_checks"]],
+  ["daily_summary", 4, "silver", "Daily totals and rates of valid batches (decline rate excludes timeouts).", ["authorizations", "calendar_days"]],
+  ["published_batches", 4, "gold", "The publication gate: valid in Silver AND latest decision = accepted for the same load.", ["batch_quality", "batch_quality_results"]],
+  ["volume_check", 5, "silver", "Volume against the median of up to 8 comparable days. Flags low volume (≤ 30%).", ["daily_summary", "batch_quality_results"]],
+  ["fct_authorizations", 5, "gold", "Gold fact at the date × hour × brand × variant × response grain, accepted batches only.", ["authorizations", "published_batches"]],
+  ["dim_date", 5, "gold", "Date dimension from the calendar.", ["calendar_days"]],
+  ["dim_hour", 5, "gold", "Hour dimension (0–23).", []],
+  ["dim_brand", 5, "gold", "Brand dimension.", ["card_brands"]],
+  ["dim_card_variant", 5, "gold", "Card variant dimension.", ["card_variants"]],
+  ["dim_response", 5, "gold", "Response code dimension.", ["response_codes"]],
+  ["fct_daily_authorizations", 6, "gold", "One row per published day: totals, rates, and the decline-rate rule in effect, with the alert flag.", ["fct_authorizations", "published_batches", "alert_rules"]],
+  ["rpt_report_context", 7, "view", "Anchors every report view on the latest published day.", ["fct_authorizations", "fct_daily_authorizations"]],
+  ["rpt_daily_summary", 7, "view", "Summary tiles: total, rank in the year, month and year to date, records.", ["fct_daily_authorizations", "dim_date"]],
+  ["rpt_pipeline_days", 7, "health", "Health: one row per day with its load, quality, review and publication status.", ["dim_date", "fct_daily_authorizations", "arrival_checks", "batch_loads", "batch_publications", "batch_quality_results", "batch_reviews"]],
+  ["rpt_pipeline_events", 7, "health", "Health: a timeline of every load, decision, review, publication and arrival check.", ["arrival_checks", "batch_loads", "batch_publications", "batch_quality_results", "batch_reviews"]],
+  ["rpt_pipeline_quarantine", 7, "health", "Health: quarantined records by batch and reason.", ["authorization_quarantine", "batch_quality"]],
+  ["rpt_recent_days", 8, "view", "Last 10 days with the moving average and the same weekday a week earlier.", ["dim_date", "fct_daily_authorizations", "rpt_report_context"]],
+  ["rpt_day_ranking", 8, "view", "Busiest days of the year.", ["dim_date", "fct_daily_authorizations", "rpt_report_context"]],
+  ["rpt_month_daily", 8, "view", "The main view: the month day by day against the same month last year, with the dashed projection.", ["calendar_days", "fct_daily_authorizations", "rpt_report_context"]],
+  ["rpt_day_detail", 8, "view", "Day detail by brand and variant: average ticket and authorized amount.", ["dim_brand", "dim_card_variant", "fct_authorizations", "fct_daily_authorizations", "rpt_report_context"]],
+  ["rpt_hourly_72h", 8, "view", "The 72-hour curve by hour.", ["dim_brand", "dim_card_variant", "fct_authorizations", "rpt_report_context"]],
+  ["rpt_month_summary", 9, "view", "Month totals, actual plus projected, against last year.", ["rpt_month_daily"]],
+  ["Daily Authorizations", 10, "tableau", "Tableau dashboard: summary, last 10 days, month vs last year, day detail, 72-hour curve.", ["rpt_daily_summary", "rpt_recent_days", "rpt_day_ranking", "rpt_month_daily", "rpt_month_summary", "rpt_day_detail", "rpt_hourly_72h"]],
+  ["Pipeline Health", 10, "tableau", "Tableau dashboard: status tiles and calendar, quarantine, reviews, decline alerts, events.", ["rpt_pipeline_days", "rpt_pipeline_events", "rpt_pipeline_quarantine"]],
+];
+const KIND = {
+  source: { c: "#d39563", label: "SOURCE" }, seed: { c: "#3dd6c6", label: "SEED" },
+  silver: { c: "#c3cee3", label: "SILVER" }, gold: { c: "#f2c14e", label: "GOLD" },
+  view: { c: "#f2c14e", label: "GOLD VIEW" }, health: { c: "#f2c14e", label: "HEALTH VIEW" },
+  tableau: { c: "#a78bfa", label: "TABLEAU" },
+};
+const COLS = ["Sources & seeds", "Silver · checks", "", "Silver", "", "", "Gold · facts", "Gold · views", "", "", "Tableau"];
+(function lineage() {
+  const svg = document.getElementById("lin-svg");
+  const NW = 178, COLW = 196, PADX = 10, TOP = 40, ROWH = 52, NH = 42;
+  const nodes = LIN.map(([name, col, kind, desc, parents]) => ({ name, col, kind, desc, parents }));
+  const by = Object.fromEntries(nodes.map((n) => [n.name, n]));
+  nodes.forEach((n) => (n.children = []));
+  nodes.forEach((n) => n.parents.forEach((p) => by[p].children.push(n.name)));
+  // Column 0 keeps its order; later columns sit near the average height of their parents.
+  const maxCol = Math.max(...nodes.map((n) => n.col));
+  let height = 0;
+  for (let c = 0; c <= maxCol; c++) {
+    const col = nodes.filter((n) => n.col === c);
+    col.forEach((n, i) => {
+      const ys = n.parents.map((p) => by[p].y).filter((y) => y != null);
+      n.want = c === 0 || !ys.length ? TOP + i * ROWH + (c === 0 && n.kind === "seed" ? 18 : 0)
+                                     : ys.reduce((a, b) => a + b, 0) / ys.length;
+    });
+    col.sort((a, b) => a.want - b.want);
+    let last = -Infinity;
+    for (const n of col) { n.y = Math.max(n.want, last + ROWH); last = n.y; }
+    // pull the column back up if it overflowed downwards
+    const over = col.length ? col[col.length - 1].y - Math.max(...nodes.filter((n) => n.col === 0).map((n) => n.y || 0)) : 0;
+    if (over > 0) {
+      const top = Math.max(TOP, col[0].y - over);
+      let y = top;
+      for (const n of col) { n.y = Math.max(y, n.y - over); y = n.y + ROWH; }
+    }
+    col.forEach((n) => { n.x = PADX + c * COLW; height = Math.max(height, n.y + NH); });
+  }
+  const W = PADX * 2 + maxCol * COLW + NW;
+  svg.setAttribute("viewBox", `0 0 ${W} ${height + 20}`);
+  COLS.forEach((label, c) => label && text(svg, PADX + c * COLW, 22, label, "lin-col", { fill: c === 10 ? "#a78bfa" : c >= 5 ? "#f2c14e" : c >= 1 ? "#c3cee3" : "#8a97b4" }));
+  const edgeLayer = el("g", {}, svg);
+  const edges = [];
+  for (const n of nodes) for (const p of n.parents) {
+    const a = by[p];
+    const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = n.x, y2 = n.y + NH / 2, mx = (x1 + x2) / 2;
+    const path = el("path", { class: "lin-edge", d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 3},${y2}` }, edgeLayer);
+    edges.push({ from: p, to: n.name, path });
+  }
+  const label = (name) => {
+    if (name.length <= 20) return [name];
+    const mid = name.length / 2;
+    let best = -1;
+    for (let i = 0; i < name.length; i++) if (name[i] === "_" && (best < 0 || Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+    return best < 0 ? [name] : [name.slice(0, best + 1), name.slice(best + 1)];
+  };
+  for (const n of nodes) {
+    const k = KIND[n.kind];
+    const g = el("g", { class: "lin-node", tabindex: 0 }, svg);
+    el("rect", { x: n.x, y: n.y, width: NW, height: NH, rx: 9, stroke: k.c }, g);
+    el("rect", { x: n.x, y: n.y + 6, width: 4, height: NH - 12, rx: 2, fill: k.c, stroke: "none" }, g);
+    const lines = label(n.name);
+    if (lines.length === 1) {
+      text(g, n.x + 12, n.y + 16, k.label, "kind", { fill: k.c });
+      text(g, n.x + 12, n.y + 33, n.name, "", n.kind === "tableau" ? { style: "font-family:Segoe UI,system-ui,sans-serif;font-weight:700;font-size:13px" } : {});
+    } else {
+      text(g, n.x + 12, n.y + 18, lines[0], "");
+      text(g, n.x + 12, n.y + 35, lines[1], "");
+    }
+    n.g = g;
+    g.addEventListener("mouseenter", () => focus(n));
+    g.addEventListener("focus", () => focus(n));
+    g.addEventListener("click", () => focus(n, true));
+  }
+  let pinned = null;
+  svg.addEventListener("mouseleave", () => (pinned ? focus(pinned) : clear()));
+  function walk(start, key) {
+    const seen = new Set(), stack = [...by[start][key]];
+    while (stack.length) { const x = stack.pop(); if (!seen.has(x)) { seen.add(x); stack.push(...by[x][key]); } }
+    return seen;
+  }
+  function clear() {
+    svg.classList.remove("focus");
+    nodes.forEach((n) => n.g.classList.remove("hi", "sel"));
+  }
+  function focus(n, pin) {
+    if (pin) pinned = pinned === n ? null : n;
+    const up = walk(n.name, "parents"), down = walk(n.name, "children");
+    svg.classList.add("focus");
+    for (const m of nodes) { m.g.classList.toggle("hi", m === n || up.has(m.name) || down.has(m.name)); m.g.classList.toggle("sel", m === n); }
+    for (const e of edges) {
+      const isUp = up.has(e.from) && (up.has(e.to) || e.to === n.name);
+      const isDown = down.has(e.to) && (down.has(e.from) || e.from === n.name);
+      e.path.classList.toggle("hi", isUp || isDown);
+      e.path.classList.toggle("down", isDown && !isUp);
+    }
+    const k = KIND[n.kind];
+    document.getElementById("lin-info").innerHTML =
+      `<span class="name" style="color:${k.c}">${esc(n.name)}</span>` +
+      `<div class="meta">${esc(k.label.toLowerCase())} · ${up.size} upstream · ${down.size} downstream</div>` +
+      `<p>${esc(n.desc)}</p>`;
+  }
+})();
+
+/* 6. Git flow */
+(function git() {
+  const svg = document.getElementById("git-svg");
+  defs(svg);
+  const lanes = [
+    { y: 80, name: "main", sub: "release · autorizacoes_prod", c: "#ff8a1f" },
+    { y: 210, name: "develop", sub: "integration · autorizacoes_dev", c: "#2ea8ff" },
+    { y: 340, name: "claude/<stage>", sub: "one branch per stage", c: "#a78bfa", end: 730 },
+  ];
+  for (const l of lanes) {
+    text(svg, 20, l.y - 4, l.name, "title", { fill: l.c, style: "font-size:17px;font-weight:800" });
+    text(svg, 20, l.y + 16, l.sub, "line", { style: "font-size:12.5px" });
+    el("line", { x1: 220, y1: l.y, x2: l.end || 1580, y2: l.y, stroke: l.c, "stroke-width": 4, "stroke-linecap": "round", opacity: .85,
+                 style: `filter:drop-shadow(0 0 6px ${l.c})` }, svg);
+  }
+  const dot = (x, y, c, r = 9) => el("circle", { cx: x, cy: y, r, fill: "#070b14", stroke: c, "stroke-width": 4 }, svg);
+  // branch off develop
+  el("path", { d: "M300,210 C360,210 360,340 420,340", fill: "none", stroke: "#a78bfa", "stroke-width": 4 }, svg);
+  dot(300, 210, "#2ea8ff");
+  [480, 600, 720].forEach((x) => dot(x, 340, "#a78bfa"));
+  text(svg, 480, 372, "commit", "line", { "text-anchor": "middle" });
+  text(svg, 600, 372, "commit", "line", { "text-anchor": "middle" });
+  text(svg, 720, 372, "fix (same branch)", "line", { "text-anchor": "middle" });
+  // PR to develop
+  el("path", { d: "M720,340 C800,340 800,210 880,210", fill: "none", stroke: "#a78bfa", "stroke-width": 4, "stroke-dasharray": "8 6" }, svg);
+  dot(880, 210, "#2ea8ff", 12);
+  const box = (x, y, w, h, stroke, lines) => {
+    el("rect", { x, y, width: w, height: h, rx: 12, fill: "#0b1222", stroke, "stroke-width": 1.6 }, svg);
+    lines.forEach((t, i) => text(svg, x + 14, y + 24 + i * 19, t[0], t[1] || "line", t[2] || {}));
+  };
+  box(900, 236, 330, 92, "rgba(46,168,255,.6)", [
+    ["PR → develop", "title", { style: "font-size:15px" }],
+    ["CI: Windows · Ubuntu · PostgreSQL+dbt"],
+    ["green → merged · branch deleted", "line", { fill: "#2fd27a" }],
+  ]);
+  // promotion PR
+  dot(1080, 210, "#2ea8ff");
+  el("path", { d: "M1180,210 C1240,210 1240,80 1300,80", fill: "none", stroke: "#ff8a1f", "stroke-width": 4, "stroke-dasharray": "8 6" }, svg);
+  dot(1180, 210, "#2ea8ff");
+  dot(1300, 80, "#ff8a1f", 12);
+  dot(400, 80, "#ff8a1f");
+  box(1290, 112, 290, 76, "rgba(255,138,31,.7)", [
+    ["Promotion PR develop → main", "title", { style: "font-size:15px" }],
+    ["CI again · waits for the owner's OK", "line", { fill: "#ff8a1f" }],
+  ]);
+  text(svg, 1300, 52, "release", "line", { "text-anchor": "middle", fill: "#ff8a1f" });
+  text(svg, 400, 52, "previous release", "line", { "text-anchor": "middle" });
+  text(svg, 1080, 190, "other stages", "line", { "text-anchor": "middle" });
+})();
+
+/* 7. Live tools */
+const TOOLS = [
+  { label: "Control panel", url: "http://127.0.0.1:8090", what: "Send batches, services, rules" },
+  { label: "Airflow", url: "http://127.0.0.1:8080", what: "DAG runs, task logs, reviews" },
+  { label: "dbt docs and lineage", url: "http://127.0.0.1:8081", what: "Every model, column and test; lineage button at the bottom right" },
+  { label: "Mailpit test inbox", url: "http://127.0.0.1:8025", what: "Every email the pipeline sends" },
+  { label: "Ingestion API docs", url: "http://127.0.0.1:8000/docs", what: "The batch contract and endpoint" },
+  { label: "GitHub repository", url: "", what: "Code, PRs and CI runs" },
+  { label: "Tableau", url: "", what: "Daily Authorizations · Pipeline Health" },
+];
+function renderTools(fromApi = []) {
+  const urls = Object.fromEntries(fromApi.map((l) => [l.label, l.url]));
+  document.getElementById("tool-links").innerHTML = TOOLS.map((t) => {
+    const url = urls[t.label] ?? t.url;
+    return url
+      ? `<a class="link" href="${esc(url)}" target="_blank" rel="noopener"><b>${esc(t.label)}</b><small>${esc(t.what)}</small><span>${esc(url.replace(/^https?:\/\//, ""))}</span></a>`
+      : `<div class="link" style="opacity:.55"><b>${esc(t.label)}</b><small>${esc(t.what)}</small><span>not set</span></div>`;
+  }).join("");
+}
+renderTools();
+fetch("/api/overview").then((r) => (r.ok ? r.json() : null)).then((o) => o && renderTools(o.links)).catch(() => {});
+
+/* highlight the section in view */
+const navLinks = [...document.querySelectorAll("nav a[href^='#']")];
+const observer = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) navLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + e.target.id));
+}, { rootMargin: "-40% 0px -55% 0px" });
+document.querySelectorAll("section.block").forEach((s) => observer.observe(s));
+</script>
+</body>
+</html>
