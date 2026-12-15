@@ -38,6 +38,14 @@ select
     hours.card_variant_label,
     hours.variant_rank,
     hours.brand || ' · ' || hours.card_variant_label as brand_variant_label,
+    -- Display names for the brand and variant section: the brand as one word
+    -- with a lowercase "card", and the top tier as each brand's own product
+    -- (Black is Blastercard's, Infinite is Viva's). The average ticket and the
+    -- variant share keep the two together as Black/Infinite (card_variant).
+    case hours.brand when 'Blaster Card' then 'Blastercard' else hours.brand end as brand_display_label,
+    case when hours.card_variant = 'Black/Infinite'
+        then case hours.brand when 'Viva' then 'Infinite' else 'Black' end
+        else hours.card_variant end as brand_variant_product_label,
     hours.is_missing_hour,
     hours.total_count as hour_total_count,
     hours.approved_count as hour_approved_count,
