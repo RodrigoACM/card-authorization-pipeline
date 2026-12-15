@@ -166,6 +166,29 @@ select
     to_char(month_summary.projected_month_count / 1000000.0, 'FM999,990.00') || 'M  vs  '
         || to_char(month_summary.previous_year_month_count / 1000000.0, 'FM999,990.00') || 'M last year'
         as report_projection_label,
+    -- The month block, split so Tableau can stack the values and color the
+    -- change: the *_up_label is set only when the change is >= 0 (green), the
+    -- *_down_label only when it is negative (red).
+    to_char(month_summary.month_to_date_count / 1000000.0, 'FM999,990.00') || 'M'
+        as report_month_to_date_value_label,
+    case when month_summary.month_to_date_change >= 0
+        then to_char(month_summary.month_to_date_change * 100, 'FMS990.0') || '%' end
+        as report_month_change_up_label,
+    case when month_summary.month_to_date_change < 0
+        then to_char(month_summary.month_to_date_change * 100, 'FMS990.0') || '%' end
+        as report_month_change_down_label,
+    to_char(month_summary.projected_month_count / 1000000.0, 'FM999,990.00') || 'M'
+        as report_projected_month_value_label,
+    to_char(month_summary.previous_year_month_count / 1000000.0, 'FM999,990.00') || 'M'
+        as report_previous_year_month_value_label,
+    case when month_summary.projected_month_count >= month_summary.previous_year_month_count
+        then to_char((month_summary.projected_month_count::numeric
+            / nullif(month_summary.previous_year_month_count, 0) - 1) * 100, 'FMS990.0') || '%' end
+        as report_projection_change_up_label,
+    case when month_summary.projected_month_count < month_summary.previous_year_month_count
+        then to_char((month_summary.projected_month_count::numeric
+            / nullif(month_summary.previous_year_month_count, 0) - 1) * 100, 'FMS990.0') || '%' end
+        as report_projection_change_down_label,
     to_char(context.reference_date, 'Mon/YY') as report_month_short_label,
     to_char(context.reference_date - interval '1 year', 'Mon/YY') as report_previous_year_month_short_label,
     extract(day from context.reference_date)::int as report_cut_off_day
