@@ -95,6 +95,19 @@ select
 
     -- Ready-made labels (Tableau shows them as they are; numbers stay numeric above).
     to_char(round(daily.total_count / 1000.0), 'FM999,990') || 'k' as total_label,
+    -- What makes the day special, for the 10-day chart: a top-5 volume of the
+    -- year (ranked up to the reference date), the holiday and the retail event.
+    coalesce(nullif(concat_ws(' · ',
+        case when ranked.volume_rank_in_year <= 5 then '★ #' || ranked.volume_rank_in_year || ' of the year' end,
+        days.holiday_name,
+        case days.calendar_event
+            when 'christmas_eve' then 'Christmas Eve'
+            when 'mothers_day_saturday' then 'Mother''s Day Saturday'
+            when 'black_friday' then 'Black Friday'
+            when 'black_friday_saturday' then 'Black Friday Saturday'
+            when 'black_friday_sunday' then 'Black Friday Sunday'
+            when 'cyber_monday' then 'Cyber Monday'
+        end), ''), ' ') as day_highlight_label,
     case when days.calendar_date > context.reference_date - {{ var('comparison_days') }}
             and days.calendar_date <= context.reference_date
         then to_char(daily.change_vs_previous_week * 100, 'FMS990.0') || '% vs last week'
@@ -189,6 +202,16 @@ select
         then to_char((month_summary.projected_month_count::numeric
             / nullif(month_summary.previous_year_month_count, 0) - 1) * 100, 'FMS990.0') || '%' end
         as report_projection_change_down_label,
+    -- Summary tiles and the top-5 note (null when the day is not in the year's top 5).
+    to_char(context.reference_date, 'Dy - DD/MM') as report_reference_day_label,
+    case when context.year_to_date_volume_rank <= 5
+        then '★ #' || context.year_to_date_volume_rank || ' volume of the year' end as report_top_volume_note,
+    context.peak_hour_label as report_peak_hour_range_label,
+    to_char(context.peak_hour_count, 'FM999,999,990') as report_peak_hour_count_label,
+    to_char(context.year_busiest_hour_start, 'HH24') || 'h-'
+        || to_char(context.year_busiest_hour_start + interval '1 hour', 'HH24') || 'h'
+        as report_year_busiest_hour_range_label,
+    to_char(context.year_busiest_hour_count, 'FM999,999,990') as report_year_busiest_hour_count_label,
     to_char(context.reference_date, 'Mon/YY') as report_month_short_label,
     to_char(context.reference_date - interval '1 year', 'Mon/YY') as report_previous_year_month_short_label,
     extract(day from context.reference_date)::int as report_cut_off_day
