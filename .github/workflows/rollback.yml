@@ -14,7 +14,7 @@ on:
         options: [prod, dev]
         required: true
       ref:
-        description: Release tag or commit to go back to (e.g. prod-2026.12.16-7)
+        description: Release tag or commit to go back to (e.g. v1.0.2)
         type: string
         required: true
 

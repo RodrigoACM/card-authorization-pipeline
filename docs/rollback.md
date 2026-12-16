@@ -2,7 +2,7 @@
 
 ## Releases
 
-Every successful production deployment (the merge of a promotion pull request into `main`) becomes a GitHub release, tagged `prod-YYYY.MM.DD-<run>`, with the pull requests merged since the previous release as notes. The `release` job of `deploy.yml` creates it on a GitHub-hosted machine, so the write token never reaches the self-hosted runner. Development is not tagged: every merge into `develop` is its own version, listed in the control panel's **Deployments** card (`audit.deployments`).
+Every successful production deployment (the merge of a promotion pull request into `main`) becomes a GitHub release with a semantic version, with the pull requests merged since the previous release as notes. The tag is the latest `vX.Y.Z` plus one patch; label the promotion pull request `release:minor` or `release:major` to bump that part instead. The first one is `v1.0.0`; the earlier `prod-YYYY.MM.DD-<run>` releases stay as they are and can still be rolled back to. The `release` job of `deploy.yml` creates it on a GitHub-hosted machine, so the write token never reaches the self-hosted runner. Development is not tagged: every merge into `develop` is its own version, listed in the control panel's **Deployments** card (`audit.deployments`).
 
 ## Rolling back
 
