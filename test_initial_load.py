@@ -55,7 +55,7 @@ class InitialLoadPostgresTest(unittest.TestCase):
         self.conn.execute(
             "TRUNCATE bronze.authorization_records, audit.batch_publications, "
             "audit.batch_quality_results, audit.arrival_checks, audit.batch_reviews, "
-            "audit.batch_loads"
+            "audit.batch_reconciliation, audit.batch_loads"
         )
         self.source = Path(self.enterContext(TemporaryDirectory()))
         self.landing = Path(self.enterContext(TemporaryDirectory()))

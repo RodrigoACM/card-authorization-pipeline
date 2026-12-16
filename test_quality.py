@@ -144,7 +144,7 @@ class SilverPostgresTest(unittest.TestCase):
         apply_migrations(cls.conn, database)
         cls.conn.execute(
             "TRUNCATE bronze.authorization_records, audit.batch_publications, audit.batch_quality_results, "
-            "audit.arrival_checks, audit.batch_reviews, audit.batch_loads"
+            "audit.arrival_checks, audit.batch_reviews, audit.batch_reconciliation, audit.batch_loads"
         )
         cls.landing = TemporaryDirectory()
         cls.landing_dir = Path(cls.landing.name)
@@ -278,6 +278,17 @@ class SilverPostgresTest(unittest.TestCase):
         status, reasons, *_ = self.quality("tampered")
         self.assertEqual(status, "invalid")
         self.assertIn("manifest_mismatch", reasons)
+
+    def test_tampered_bronze_is_recorded_as_not_reconciled_but_left_to_quality(self):
+        from reconciliation import reconcile
+
+        layers = reconcile(
+            self.conn, "silver", self.batches["tampered"]["batch_id"], self.loads["tampered"],
+            dag_id="test", dag_run_id="reconcile-tampered",
+        )
+        self.assertEqual([layer.stage for layer in layers if not layer.matches], ["bronze"])
+        self.assertIn("rows", layers[1].difference)
+        self.assertTrue(layers[2].matches)  # Silver plus quarantine still equals Bronze.
 
     def test_missing_hour_is_reported_without_rejecting(self):
         status, reasons, _, _, missing_hours = self.quality("missing_hour")

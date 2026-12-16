@@ -19,10 +19,12 @@ get the table's prefix (event_, quarantine_), so Tableau keeps every field
 name as is.
 
 The file is written next to the target, checked against its data contract
-(contracts/tableau_extract.json, see extract_contract.py), and only then moved
-over it, so a failed build or a contract mismatch never replaces the published
-extract. The extract it replaces is kept as card_authorizations.previous.hyper,
-to roll Tableau back by hand. If Tableau holds the file open on Windows the
+(contracts/tableau_extract.json, see extract_contract.py), its daily totals
+reconciled with gold.fct_daily_authorizations (reconciliation.py), and only
+then moved over it, so a failed build, a contract mismatch, or a total that
+differs from Gold never replaces the published extract. The extract it
+replaces is kept as card_authorizations.previous.hyper, to roll Tableau back
+by hand. If Tableau holds the file open on Windows the
 move fails; close the workbook and run the task again.
 
 Command line:
@@ -127,14 +129,27 @@ def previous_path(output: Path) -> Path:
     return output.with_name(f"{output.stem}.previous{output.suffix}")
 
 
-def build_extract(conn, output: Path, contract: dict | None = None) -> dict[str, int]:
+class ExtractReconciliationError(RuntimeError):
+    """The new extract's daily totals differ from Gold."""
+
+    def __init__(self, layer):
+        self.layer = layer
+        super().__init__(f"The extract does not reconcile with Gold: {layer.difference}")
+
+
+def build_extract(
+    conn, output: Path, contract: dict | None = None, on_reconciled=None,
+) -> dict[str, int]:
     """Write every extract table to output (atomically), after checking the new
-    file against the contract. Returns rows per table."""
+    file against the contract and its daily totals against Gold. Returns rows
+    per table. on_reconciled, when given, receives the reconciliation layer
+    (reconciliation.Layer) before the file is published or discarded."""
     from tableauhyperapi import (
         Connection, CreateMode, HyperProcess, Inserter, TableDefinition, TableName, Telemetry,
     )
 
     from extract_contract import ExtractContractError, load_contract, validate
+    from reconciliation import extract_layer
 
     contract = contract or load_contract()
 
@@ -164,6 +179,11 @@ def build_extract(conn, output: Path, contract: dict | None = None) -> dict[str,
                 problems = validate(hyper_conn, contract)
                 if problems:
                     raise ExtractContractError(problems)
+                layer = extract_layer(conn, hyper_conn)
+                if on_reconciled is not None:
+                    on_reconciled(layer)
+                if not layer.matches:
+                    raise ExtractReconciliationError(layer)
         if output.exists():
             shutil.copy2(output, previous_path(output))
         os.replace(tmp, output)
