@@ -255,7 +255,11 @@ def label_versions(versions: dict, releases: list[dict]) -> None:
     is either on that same commit or ahead of it, which the next release
     (one patch up, the default bump) will carry.
     """
-    by_commit = {item.get("target_commitish"): item["tag_name"] for item in releases}
+    by_commit = {}
+    for item in releases:  # A semantic tag wins over an older date tag on the same commit.
+        commit, tag = item.get("target_commitish"), item["tag_name"]
+        if commit not in by_commit or (semver(tag) and not semver(by_commit[commit])):
+            by_commit[commit] = tag
     numbers = sorted(filter(None, (semver(item["tag_name"]) for item in releases)))
     major, minor, patch = numbers[-1] if numbers else (0, 9, -1)
     upcoming = f"v{major}.{minor}.{patch + 1}" if numbers else "v1.0.0"
@@ -313,7 +317,7 @@ def release_view(github: GitHub, dev_repo: Path, prod_repo: Path, number: int | 
         view["pulls"] = recent_pulls(github)
         view["flow"] = change_flow(github, number)
         view["latest_release"] = latest_release(github)
-        label_versions(view["versions"], github.get("releases", per_page=30) or [])
+        label_versions(view["versions"], github.get("releases", per_page=60) or [])
         view["github"] = {"connected": True, "detail": None, "rate_remaining": github.rate_remaining}
     except GitHubUnavailable as error:
         view["github"]["detail"] = str(error)
