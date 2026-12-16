@@ -130,7 +130,7 @@
   .steps .t { font-weight: 600; } .steps .running .t { color: var(--orange); }
   .steps .dur { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   .steps .lines { grid-column: 2 / 4; font: 12px/1.45 ui-monospace, Consolas, monospace; color: #9fb0d4; white-space: pre-wrap; word-break: break-word; }
-  .steps .lines div { animation: type .5s ease-out; } @keyframes type { from { opacity: 0; transform: translateX(-6px); } }
+  .steps .lines div.new { animation: type .5s ease-out; } @keyframes type { from { opacity: 0; transform: translateX(-6px); } }
   .result { margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 13px; border: 1px solid var(--line-2); }
   .result.succeeded { border-color: rgba(46,168,255,.5); background: rgba(46,168,255,.08); }
   .result.failed { border-color: rgba(255,77,94,.6); background: rgba(255,77,94,.08); color: #ffc2c8; }
@@ -300,7 +300,7 @@ function stages(flow) {
 function stepDetail(d, run, database) {
   if (d.progress) {
     const p = d.progress, steps = p.steps || [];
-    if (p.status === "running") { const cur = steps[steps.length - 1]; return `${esc(cur?.title || "starting")} · ${seconds(p.started_at)}`; }
+    if (p.status === "running") { const cur = steps[steps.length - 1]; return `${esc(cur?.title || "starting")} · <span class="tick" data-from="${esc(p.started_at)}"></span>`; }
     return `${steps.length} steps · ${seconds(p.started_at, p.finished_at)}`;
   }
   if (run) return run.status === "completed" ? `Actions: ${esc(run.conclusion)}` : `Actions: ${esc(run.status.replace("_", " "))}`;
@@ -316,7 +316,7 @@ function renderFlow() {
   const pr = flow.pull;
   $("headline").innerHTML = `<span class="num">#${pr.number}</span><span class="t">${esc(pr.title)}</span><span class="by">${esc(pr.head)} → develop · opened ${day(pr.created_at)}${pr.author ? ` by ${esc(pr.author)}` : ""}</span>`;
   const list = stages(flow);
-  $("flow").innerHTML = list.map((s) => {
+  const flowHtml = list.map((s) => {
     const prev = seen.get(s.key);
     const changed = prev !== undefined && prev !== s.state;
     return `<div class="node ${s.state}${s.optional ? " optional" : ""}${changed ? " just" : ""}" data-key="${s.key}">
@@ -328,8 +328,11 @@ function renderFlow() {
       ${s.url ? `<a class="open" href="${esc(s.url)}" target="_blank" rel="noopener">open on GitHub ↗</a>` : ""}
     </div>`;
   }).join("");
-  $("checks").innerHTML = checksList(flow.checks.runs, "Pull request checks")
+  // Rewrite only on a change, so running animations do not restart every poll.
+  if (flowHtml !== renderFlow.last) { $("flow").innerHTML = flowHtml; renderFlow.last = flowHtml; tick(); }
+  const checksHtml = checksList(flow.checks.runs, "Pull request checks")
     + (flow.promotion_checks?.runs?.length ? checksList(flow.promotion_checks.runs, "Promotion checks") : "");
+  if (checksHtml !== renderFlow.checks) { $("checks").innerHTML = checksHtml; renderFlow.checks = checksHtml; }
   for (const s of list) {
     const prev = seen.get(s.key);
     if (!firstPaint && prev !== s.state && s.say && s.state !== "waiting") {
@@ -362,14 +365,18 @@ function renderSteps() {
   if (!p) { $("steps").innerHTML = `<p class="empty">No ${chosenEnv === "dev" ? "development" : "production"} deployment recorded on this machine yet. The next merge into ${chosenEnv === "dev" ? "develop" : "main"} shows here, step by step.</p>`; return; }
   const steps = p.steps || [];
   const head = `<p class="note" style="margin:0 0 8px">${p.kind === "rollback" ? "Rollback" : "Deploying"} <code>${short(p.previous_sha)}</code> → <code>${short(p.sha)}</code> · started ${clock(p.started_at)}${p.run_url ? ` · <a href="${esc(p.run_url)}" target="_blank" rel="noopener">Actions run ↗</a>` : ""}</p>`;
-  const items = steps.map((s) => `<li class="${s.status}"><span class="mark"></span><span class="t">${esc(s.title)}</span><span class="dur">${seconds(s.started_at, s.finished_at)}</span>
-      ${s.lines?.length ? `<div class="lines">${s.lines.slice(-6).map((l) => `<div>${esc(l)}</div>`).join("")}</div>` : ""}</li>`).join("");
-  const result = p.status === "running" ? `<div class="result running">Running for ${seconds(p.started_at)}…</div>`
+  const items = steps.map((s) => `<li class="${s.status}"><span class="mark"></span><span class="t">${esc(s.title)}</span><span class="dur">${s.finished_at ? seconds(s.started_at, s.finished_at) : `<span class="tick" data-from="${esc(s.started_at)}"></span>`}</span>
+      ${s.lines?.length ? `<div class="lines">${s.lines.slice(-6).map((l) => { const k = `${p.started_at}|${s.title}|${l}`; const fresh = !shownLines.has(k); shownLines.add(k); return `<div${fresh && !firstSteps ? ' class="new"' : ""}>${esc(l)}</div>`; }).join("")}</div>` : ""}</li>`).join("");
+  const result = p.status === "running" ? `<div class="result running">Running for <span class="tick" data-from="${esc(p.started_at)}"></span>…</div>`
     : p.status === "succeeded" ? `<div class="result succeeded">Deployed <code>${short(p.sha)}</code> in ${seconds(p.started_at, p.finished_at)}, finished ${clock(p.finished_at)}.</div>`
     : p.status === "skipped" ? `<div class="result">${esc(p.message || "Skipped.")}</div>`
     : `<div class="result failed">${esc(p.message || "Failed.")}</div>`;
-  $("steps").innerHTML = head + `<ul class="steps">${items}</ul>` + result;
+  const html = head + `<ul class="steps">${items}</ul>` + result;
+  if (html !== renderSteps.last) { $("steps").innerHTML = html; renderSteps.last = html; tick(); }
+  firstSteps = false;
 }
+const shownLines = new Set();
+let firstSteps = true;
 
 function renderEnv(env) {
   const v = release?.versions?.[env], p = local[env];
@@ -451,6 +458,9 @@ function fillPicker(pulls) {
 }
 $("pick").addEventListener("change", () => { seen.clear(); firstPaint = true; clearTimeout(pollRelease.timer); pollRelease(); });
 
+// Running clocks tick in place, so the lists are rewritten only when a step changes.
+function tick() { document.querySelectorAll(".tick").forEach((el) => { el.textContent = seconds(el.dataset.from); }); }
+setInterval(tick, 1000);
 pollLocal();
 pollRelease();
 </script>
