@@ -1,0 +1,41 @@
+name: Deploy
+
+# Continuous deployment to the local stacks, on the self-hosted runner in WSL.
+# A merge into develop deploys development; a merge into main (the promotion
+# the owner approves) deploys production. Pull requests never run here: their
+# tests run on GitHub-hosted runners (tests.yml, security.yml).
+on:
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One deployment per environment at a time; a newer push waits, never cancels.
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy ${{ github.ref_name == 'main' && 'production' || 'development' }}
+    if: github.ref_name == 'develop' || github.ref_name == 'main'
+    runs-on: [self-hosted, linux, cap-deploy]
+    timeout-minutes: 90
+    env:
+      ENVIRONMENT: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the commit belongs to its branch
+        run: git merge-base --is-ancestor "$GITHUB_SHA" "origin/$GITHUB_REF_NAME"
+      - name: Deploy
+        run: >
+          "$HOME/.venvs/airflow/bin/python" deploy.py
+          --environment "$ENVIRONMENT"
+          --sha "$GITHUB_SHA"
+          --source "$GITHUB_WORKSPACE"
+          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

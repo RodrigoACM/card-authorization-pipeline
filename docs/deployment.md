@@ -1,0 +1,48 @@
+# Continuous deployment
+
+Every merge is deployed by itself. A merge into `develop` updates the development stack; a merge into `main` (the promotion pull request the owner approves) updates production. Tests stay on GitHub's machines; the deployment runs on a self-hosted runner in WSL, the only machine that can reach the local stacks.
+
+```text
+feature branch → PR to develop → CI (tests.yml, security.yml) → merge
+    → deploy.yml on the runner → deploy.py --environment dev   → C:\Projetos\Pipeline       (autorizacoes_dev)
+develop → promotion PR to main → CI → owner's OK → merge
+    → deploy.yml on the runner → deploy.py --environment prod  → C:\Projetos\Pipeline-prod  (autorizacoes_prod)
+```
+
+## What a deployment does
+
+`deploy.py`, one step at a time, logged in the workflow run:
+
+| Step | Detail |
+|---|---|
+| Lock | One deployment per environment: a file lock, plus the workflow's `concurrency` group (a newer push waits, never cancels). |
+| Check the clone | It must be on its branch (`develop` / `main`), without changes to tracked files, and able to fast-forward to the commit. Otherwise nothing changes. |
+| Quiesce | Pauses `authorization_batch_bronze` and waits (up to 30 min) until no task is running. A run waiting for a low-volume review may stay deferred: the triggerer resumes it after the restart. Batches that land meanwhile queue and run after the unpause. |
+| Update the code | Fetches the commit from the runner's own checkout (no credentials needed in the clone) and fast-forwards. |
+| Dependencies and units | Only when their files changed: `requirements*.txt`, `ops/systemd*`, `ops/install.sh`, `ops/prod.sh`. Development reruns `ops/install.sh --no-start`; production updates its environments and `ops/prod.sh units`. |
+| Migrations | Pending migrations are applied automatically (`migrate.py --expect-database`). In production a `pg_dump` backup comes first, in `~/backups/card-authorization-pipeline/` (last 5 kept); if no `pg_dump` at least as new as the server exists, in WSL or in `C:\Program Files\PostgreSQL`, nothing is migrated. |
+| dbt and Tableau | When `dbt/` changed: `dbt build --target dev|prod`, then the extract. An extract held open by Tableau is a warning, not a failure: the next batch rebuilds it. |
+| Restart and health | Restarts the environment's target and waits (up to 5 min) for Airflow's metadatabase and scheduler to be healthy, the ingestion API, and (dev) the control panel; then checks that the DAGs import without errors. |
+| Finish | Unpauses the DAG and records the deployment in `audit.deployments` (migration 007): commit, previous commit, migrations applied, backup file, workflow run, outcome. |
+
+### When it fails
+
+The deployment is recorded as `failed` and an email "Deployment failed" reaches the Mailpit inbox (subject with `· prod` in production). If the code had not changed yet, the DAG is unpaused again. If it had, the DAG stays paused so no batch runs on a half-updated stack: fix the cause (the email and the run log say what) and re-run the workflow from the Actions tab, or push the fix.
+
+## One-time setup
+
+1. GitHub → **Settings → Actions → Runners → New self-hosted runner**, Linux. Copy only the token from the `./config.sh` line.
+2. In Ubuntu: `bash /mnt/c/Projetos/Pipeline/ops/runner-install.sh <token>`
+
+The runner (pinned version, checksum-verified) runs as the systemd user service `auth-actions-runner`, as your user, so it can restart the services and read `~/.pgpass`. It shows as `<host>-wsl` with the label `cap-deploy`.
+
+## Security
+
+- Only `deploy.yml` asks for `cap-deploy`, and it runs on pushes to `develop` and `main` (that is, after a merge) or by hand. Pull-request workflows run on GitHub-hosted machines and never check out code onto the runner.
+- The repository is private, so there are no pull requests from forks. A pull request that edited a workflow to target the runner would still need to be opened by someone with push access; review workflow changes like any other code.
+- No secret goes to GitHub: the runner uses the local `~/.pgpass` and Airflow password files. Its own registration is stored in `~/actions-runner`.
+- The checkout never keeps the workflow token (`persist-credentials: false`).
+
+## Removing the runner
+
+`bash ops/runner-install.sh --remove <token>`, with the removal token from the runner's page on GitHub.
