@@ -576,3 +576,13 @@ class ReleaseTest(unittest.TestCase):
                              {"dev": {"status": "running"}, "prod": None})
             self.assertFalse(client.get("/api/release").json()["github"]["connected"])
             self.assertEqual(client.get("/release").status_code, 200)
+
+
+class LatestReleaseTest(unittest.TestCase):
+    def test_picks_the_newest_release_by_creation_time(self):
+        routes = {"releases": [
+            {"tag_name": "prod-8", "html_url": "u", "created_at": "2026-12-16T00:52:54Z"},
+            {"tag_name": "prod-16", "html_url": "u", "created_at": "2026-12-16T08:23:35Z"},
+        ]}
+        github = release.GitHub("owner/repo", "t", opener=FakeOpener(routes), ttl=0)
+        self.assertEqual(release.latest_release(github)["tag"], "prod-16")

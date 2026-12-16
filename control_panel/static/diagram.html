@@ -259,11 +259,11 @@
     <div class="card step"><h3><span class="n">2</span>Ingestion API</h3><p>Receives the batch over HTTP and checks it against the JSON contract (v2). A file that breaks the contract is refused on the spot with HTTP 422.</p><div class="where">ingestion_api.py · :8000 · POST /batches</div></div>
     <div class="card step"><h3><span class="n">3</span>Landing zone</h3><p>The complete file is written once, then the API tells Airflow a batch has arrived (batch ID + SHA-256). Sending the same file again is a safe replay.</p><div class="where">landing/&lt;batch_id&gt;.json · landing.py · airflow_trigger.py</div></div>
     <div class="card step"><h3><span class="n">4</span>Bronze + audit</h3><p>Airflow loads the file as it is into PostgreSQL: one row per record, recounted against the manifest. Every attempt is written to the audit, success or failure.</p><div class="where">bronze.authorization_records · audit.batch_loads</div></div>
-    <div class="card step"><h3><span class="n">5</span>Silver with dbt</h3><p>dbt cleans and enriches the records. A batch with any bad record goes to quarantine as a whole; good batches become Silver. Critical tests must pass.</p><div class="where">dbt build --exclude tag:gold</div></div>
+    <div class="card step"><h3><span class="n">5</span>Silver with dbt</h3><p>dbt cleans and enriches the records. A batch with any bad record goes to quarantine as a whole; good batches become Silver. Critical tests must pass, and the load is reconciled: manifest = Bronze = Silver + quarantine, or the run stops unpublished.</p><div class="where">dbt build --exclude tag:gold · audit.batch_reconciliation</div></div>
     <div class="card step o"><h3><span class="n">6</span>Quality gate</h3><p>Decides the batch's fate: <b class="blue">accepted</b>, <b class="orange">pending review</b> (volume ≤ 30% of a comparable day) or <b style="color:var(--bad)">rejected</b>. The decision is audited.</p><div class="where">audit.batch_quality_results</div></div>
     <div class="card step o"><h3><span class="n">7</span>Human review</h3><p>Low volume may be real or a partial extract, so a person approves or rejects it in the Airflow UI. Only an approved batch moves on.</p><div class="where">HITLOperator · audit.batch_reviews</div></div>
-    <div class="card step"><h3><span class="n">8</span>Gold publication</h3><p>dbt builds the star schema and the report views from accepted batches only. The decline rate is compared with the rule in effect on that date (70%, then 60% from Feb 2027).</p><div class="where">dbt build --select tag:gold · audit.batch_publications</div></div>
-    <div class="card step"><h3><span class="n">9</span>Tableau</h3><p>Opens a Hyper extract that the pipeline rebuilds from the <code>gold</code> views after every run: the Daily Authorizations report, with the year's top-5 days, holidays and events marked and a seasonal theme chosen by date, and Pipeline Health: the status of each day, freshness, events, and data quality.</p><div class="where">tableau/data/card_authorizations.hyper</div></div>
+    <div class="card step"><h3><span class="n">8</span>Gold publication</h3><p>dbt builds the star schema and the report views from accepted batches only, then Gold is reconciled with Silver. The decline rate is compared with the rule in effect on that date (70%, then 60% from Feb 2027).</p><div class="where">dbt build --select tag:gold · audit.batch_publications</div></div>
+    <div class="card step"><h3><span class="n">9</span>Tableau</h3><p>Opens a Hyper extract that the pipeline rebuilds from the <code>gold</code> views after every run: the Daily Authorizations report, with the year's top-5 days, holidays and events marked and a seasonal theme chosen by date, and Pipeline Health: the status of each day, freshness, events, and data quality. A new extract replaces the old one only if it matches its contract and its daily totals match Gold.</p><div class="where">tableau/data/card_authorizations.hyper</div></div>
   </div>
 </section>
 
@@ -304,7 +304,7 @@
           <dt>Effect</dt><dd>Airflow retries; a failure is reported only when retries run out.</dd>
           <dt>Email</dt><dd>Permanent failure</dd></dl></div>
   </div>
-  <div class="callout"><b class="blue">decline rate</b> = declined ÷ (approved + declined). Timeouts are reported separately. The threshold is a <b class="orange">versioned rule</b> in the dbt seed <code>alert_rules.csv</code>: reprocessing an old day always applies the rule of that day, never today's.</div>
+  <div class="callout"><b class="blue">decline rate</b> = declined ÷ (approved + declined). Timeouts are reported separately. The threshold is a <b class="orange">versioned rule</b> in the dbt seed <code>alert_rules.csv</code>: reprocessing an old day always applies the rule of that day, never today's. A reprocessed day (<code>ops/reprocess.sh</code>) records its alert as <b class="blue">suppressed</b> instead of emailing again.</div>
 </section>
 
 <!-- 4. dbt -->
@@ -391,16 +391,17 @@
 <section class="block" id="git">
   <div class="eyebrow o">6 · Change management</div>
   <h2>How a change reaches main</h2>
-  <p class="lead">Code follows its own promotion path, separate from the data. Every change goes through a pull request, is tested by GitHub Actions on throwaway data, and reaches <code>main</code> only with the owner's approval. Every merge is then deployed by itself (continuous deployment): a self-hosted runner in WSL updates the matching stack, applies the migrations, restarts the services, and checks their health.</p>
+  <p class="lead">Code follows its own promotion path, separate from the data. Every change goes through a pull request, is tested by GitHub Actions on throwaway data, and reaches <code>main</code> only with the owner's approval. Every merge is then deployed by itself (continuous deployment): a self-hosted runner in WSL pauses the DAG, updates the matching stack, applies pending migrations, rebuilds dbt when models changed, restarts the services, checks their health, and records the deployment in <code>audit.deployments</code>. The control panel's <a href="/release">Release · live</a> page follows each step as it happens.</p>
   <div class="card glow-orange stage">
     <svg id="git-svg" viewBox="0 0 1600 430" role="img" aria-label="Git branching flow"></svg>
   </div>
   <div class="grid g4" style="margin-top:16px">
     <div class="card step"><h3><span class="n">1</span>Branch</h3><p>One branch per roadmap stage, with a descriptive name, created from <code>develop</code>. Fixes during the stage are new commits on the same branch.</p><div class="where">claude/&lt;what-it-does&gt;</div></div>
-    <div class="card step"><h3><span class="n">2</span>PR to develop + CI</h3><p>GitHub Actions runs the unit tests on Windows (Python 3.12) and Ubuntu (3.14), and Bronze → Silver → Gold with dbt on a disposable PostgreSQL 18.</p><div class="where">.github/workflows/tests.yml</div></div>
-    <div class="card step"><h3><span class="n">3</span>Merge when green</h3><p>With CI green the PR is merged into <code>develop</code> and the deploy workflow updates the development stack (<code>autorizacoes_dev</code>). The source branch is then deleted.</p><div class="where">.github/workflows/deploy.yml → dev</div></div>
-    <div class="card step o"><h3><span class="n">4</span>Promotion to main</h3><p>One separate PR <code>develop → main</code> per stage. CI runs again, and it is merged only after the owner says OK; the merge deploys production, with a database backup before any migration.</p><div class="where">.github/workflows/deploy.yml → prod</div></div>
+    <div class="card step"><h3><span class="n">2</span>PR to develop + CI</h3><p>GitHub Actions runs the unit tests on Windows (Python 3.12) and Ubuntu (3.14), Bronze → Silver → Gold with dbt on a disposable PostgreSQL 18, a secret scan (Gitleaks) and a dependency audit (pip-audit).</p><div class="where">.github/workflows/tests.yml · security.yml</div></div>
+    <div class="card step"><h3><span class="n">3</span>Merge when green</h3><p>With CI green the PR is merged into <code>develop</code> and the deploy workflow updates the development stack (<code>autorizacoes_dev</code>). The source branch is then deleted by hand.</p><div class="where">.github/workflows/deploy.yml → dev</div></div>
+    <div class="card step o"><h3><span class="n">4</span>Promotion to main</h3><p>One separate PR <code>develop → main</code> per stage. CI runs again, and it is merged only after the owner says OK; the merge deploys production, with a database backup before any migration, and tags a release <code>prod-YYYY.MM.DD-N</code>.</p><div class="where">.github/workflows/deploy.yml → prod · release</div></div>
   </div>
+  <div class="callout o"><b class="orange">Rollback</b>: the manual workflow <code>rollback.yml</code> redeploys an earlier release tag. Migrations only go forward, so it refuses a commit that predates a migration already applied; that case is fixed by a new pull request.</div>
   <div class="callout">Kept out of Git on purpose: credentials, generated batches, quarantined files, Tableau workbooks and extracts. GitHub holds only code, SQL, tests, example settings and docs.</div>
 </section>
 
@@ -584,13 +585,13 @@ drawEdges(dagSvg, [
 drawNodes(dagSvg, [
   { id: "t0", x: 30, y: 94, w: 166, h: 112, kind: "action", title: "API trigger", tech: "REST /dagRuns", lines: ["batch_id + hash"] },
   { id: "t1", x: 230, y: 94, w: 210, h: 112, kind: "data", title: "load_bronze", tech: "Python", lines: ["→ bronze records", "→ audit.batch_loads"] },
-  { id: "t2", x: 474, y: 94, w: 220, h: 112, kind: "data", title: "build_silver", tech: "dbt build --exclude gold", lines: ["→ silver · quarantine", "critical tests"] },
+  { id: "t2", x: 474, y: 94, w: 220, h: 112, kind: "data", title: "build_silver", tech: "dbt build --exclude gold", lines: ["→ silver · quarantine", "tests · reconciliation"] },
   { id: "t3", x: 728, y: 94, w: 220, h: 112, kind: "action", title: "evaluate_quality", tech: "branch", lines: ["→ batch_quality_results", "emails on reject/review"] },
   { id: "t4", x: 900, y: 250, w: 210, h: 92, kind: "human", title: "review_low_volume", tech: "HITLOperator", lines: ["Approve / Reject"] },
   { id: "t5", x: 1144, y: 250, w: 214, h: 92, kind: "action", title: "record_review", tech: "short circuit", lines: ["→ audit.batch_reviews"] },
   { id: "t6", x: 1138, y: 94, w: 220, h: 112, kind: "action", title: "ready_for_publication", tech: "gate", lines: ["only accepted loads", "reach this task"] },
   { id: "t7", x: 1392, y: 94, w: 186, h: 112, kind: "data", title: "publish_gold", tech: "dbt build tag:gold", lines: ["→ gold · alert email", "→ batch_publications"] },
-  { id: "t8", x: 1392, y: 250, w: 186, h: 92, kind: "data", title: "Tableau extract", tech: "Hyper API", lines: ["refresh_tableau_extract", "→ tableau/data/*.hyper"] },
+  { id: "t8", x: 1392, y: 250, w: 186, h: 92, kind: "data", title: "Tableau extract", tech: "Hyper API", lines: ["refresh_tableau_extract", "contract · totals = Gold"] },
   { id: "a1", x: 30, y: 400, w: 1548, h: 50, kind: "data", title: "check_previous_day", tech: "", lines: [] },
 ]);
 text(dagSvg, 250, 431, "Did yesterday's batch arrive, load and publish? → audit.arrival_checks  ·  complete · incomplete · pending_review · rejected · not_loaded · missing  ·  email when something is wrong", "line");
@@ -775,7 +776,7 @@ const COLS = ["Sources & seeds", "Silver · checks", "", "Silver", "", "", "Gold
   };
   box(900, 236, 330, 92, "rgba(46,168,255,.6)", [
     ["PR → develop", "title", { style: "font-size:15px" }],
-    ["CI: Windows · Ubuntu · PostgreSQL+dbt"],
+    ["CI: Windows · Ubuntu · PostgreSQL+dbt · security"],
     ["green → merged · deployed to dev", "line", { fill: "#2fd27a" }],
   ]);
   // promotion PR
@@ -787,7 +788,7 @@ const COLS = ["Sources & seeds", "Silver · checks", "", "Silver", "", "", "Gold
   box(1290, 112, 290, 95, "rgba(255,138,31,.7)", [
     ["Promotion PR develop → main", "title", { style: "font-size:15px" }],
     ["CI again · waits for the owner's OK", "line", { fill: "#ff8a1f" }],
-    ["merged → deployed to prod", "line", { fill: "#2fd27a" }],
+    ["merged → deployed to prod · tagged", "line", { fill: "#2fd27a" }],
   ]);
   text(svg, 1300, 52, "release", "line", { "text-anchor": "middle", fill: "#ff8a1f" });
   text(svg, 400, 52, "previous release", "line", { "text-anchor": "middle" });
@@ -797,19 +798,21 @@ const COLS = ["Sources & seeds", "Silver · checks", "", "Silver", "", "", "Gold
 /* 7. Live tools */
 const TOOLS = [
   { label: "Control panel", url: "http://127.0.0.1:8090", what: "Send batches, services, rules" },
+  { label: "Trace a batch", url: "/trace", what: "One day from its manifest to Gold: totals, rows, tests, lineage" },
+  { label: "Release · live", url: "/release", what: "One change from its pull request to production, as it happens" },
   { label: "Airflow", url: "http://127.0.0.1:8080", what: "DAG runs, task logs, reviews" },
   { label: "dbt docs and lineage", url: "http://127.0.0.1:8081", what: "Every model, column and test; lineage button at the bottom right" },
   { label: "Mailpit test inbox", url: "http://127.0.0.1:8025", what: "Every email the pipeline sends" },
   { label: "Ingestion API docs", url: "http://127.0.0.1:8000/docs", what: "The batch contract and endpoint" },
   { label: "GitHub repository", url: "", what: "Code, PRs and CI runs" },
-  { label: "Tableau", url: "/", what: "Daily Authorizations · opens from the control panel's Tableau tile" },
+  { label: "Tableau", url: "/", what: "Daily report and Pipeline health · open from the control panel's Tableau tiles" },
 ];
 function renderTools(fromApi = []) {
   const urls = Object.fromEntries(fromApi.map((l) => [l.label, l.url]));
   document.getElementById("tool-links").innerHTML = TOOLS.map((t) => {
     const url = urls[t.label] ?? t.url;
     return url
-      ? `<a class="link" href="${esc(url)}" target="_blank" rel="noopener"><b>${esc(t.label)}</b><small>${esc(t.what)}</small><span>${esc(url === "/" ? "127.0.0.1:8090 · control panel" : url.replace(/^https?:\/\//, ""))}</span></a>`
+      ? `<a class="link" href="${esc(url)}" target="_blank" rel="noopener"><b>${esc(t.label)}</b><small>${esc(t.what)}</small><span>${esc(url === "/" ? "127.0.0.1:8090 · control panel" : url.startsWith("/") ? "127.0.0.1:8090" + url : url.replace(/^https?:\/\//, ""))}</span></a>`
       : `<div class="link" style="opacity:.55"><b>${esc(t.label)}</b><small>${esc(t.what)}</small><span>not set</span></div>`;
   }).join("");
 }
