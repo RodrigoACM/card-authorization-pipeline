@@ -563,6 +563,7 @@ function qualityPill(b) {
   const cls = outcome === "accepted" ? "blue" : outcome === "pending_review" ? "orange" : "bad";
   let html = `<span class="pill ${cls}">${esc(outcome.replace("_", " "))}</span>`;
   if (b.review_decision) html += ` <span class="pill plain">review ${esc(b.review_decision)}</span>`;
+  if (b.reconciled === false) html += ` <span class="pill bad" title="${esc((b.reconciliation_problems || []).join("; "))}">not reconciled</span>`;
   if (b.rejection_reasons && b.rejection_reasons.length) html += `<span class="reason">${esc(b.rejection_reasons.join(", "))}</span>`;
   return html;
 }

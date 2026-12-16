@@ -221,6 +221,9 @@ class RecentBatchesTest(unittest.TestCase):
                             "audit.batch_publications"})
         self.assertIn("audit.batch_publications", full)
         self.assertIn("audit.batch_reviews", full)
+        self.assertNotIn("batch_reconciliation", full)
+        self.assertIn("bool_and(matches) AS reconciled",
+                      build_query({"audit.batch_reconciliation"}))
 
     def test_never_connects_outside_development(self):
         with TemporaryDirectory() as root:

@@ -4,7 +4,10 @@ from decimal import Decimal
 
 from .config import ALLOWED_DATABASE, Settings, TargetNotAllowed
 
-OPTIONAL_TABLES = ("audit.batch_quality_results", "audit.batch_reviews", "audit.batch_publications")
+OPTIONAL_TABLES = (
+    "audit.batch_quality_results", "audit.batch_reviews", "audit.batch_publications",
+    "audit.batch_reconciliation",
+)
 
 
 def build_query(available: set[str]) -> str:
@@ -28,6 +31,17 @@ def build_query(available: set[str]) -> str:
             SELECT decline_rule_version, is_decline_alert, alert_status
             FROM audit.batch_publications
             WHERE load_id = l.load_id ORDER BY publication_id DESC LIMIT 1) p ON true""")
+    if "audit.batch_reconciliation" in available:
+        # The latest check of each layer of the load: true when every one matched.
+        columns += ["c.reconciled", "c.reconciliation_problems"]
+        joins.append("""LEFT JOIN LATERAL (
+            SELECT bool_and(matches) AS reconciled,
+                   array_remove(array_agg(CASE WHEN NOT matches
+                       THEN stage || ': ' || difference END), NULL) AS reconciliation_problems
+            FROM (SELECT DISTINCT ON (stage) stage, matches, difference
+                  FROM audit.batch_reconciliation
+                  WHERE load_id = l.load_id AND batch_id = l.batch_id
+                  ORDER BY stage, reconciliation_id DESC) latest) c ON true""")
     return (
         f"SELECT {', '.join(columns)} FROM ("
         "SELECT DISTINCT ON (batch_id) * FROM audit.batch_loads "
