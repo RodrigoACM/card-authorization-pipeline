@@ -11,6 +11,7 @@ models:
       awaiting_decision, accepted_not_published, loading, rejected, load_failed, missing, no_batch).
     data_tests:
       - expression_is_true:
+          description: "A day is marked published exactly when its pipeline status is published or published with an alert. A warning only."
           arguments:
             expression: "is_published = (pipeline_status in ('published', 'published_with_alert'))"
           config:
@@ -19,14 +20,17 @@ models:
       - name: calendar_date
         data_tests:
           - unique:
+              description: "No two rows of rpt_pipeline_days share the same `calendar_date`."
               config:
                 severity: warn
           - not_null:
+              description: "`calendar_date` is filled on every row."
               config:
                 severity: warn
       - name: pipeline_status
         data_tests:
           - accepted_values:
+              description: "`pipeline_status` only takes the expected values: published, published_with_alert, pending_review, awaiting_decision,."
               arguments:
                 values: [published, published_with_alert, pending_review, awaiting_decision,
                          accepted_not_published, loading, rejected, load_failed, missing, no_batch]
@@ -35,6 +39,7 @@ models:
       - name: status_group
         data_tests:
           - accepted_values:
+              description: "`status_group` only takes the expected values: Published, Published with alert, Waiting, Blocked, No data."
               arguments:
                 values: [Published, Published with alert, Waiting, Blocked, No data]
               config:
@@ -80,6 +85,7 @@ models:
       - name: event_id
         data_tests:
           - unique:
+              description: "No two rows of rpt_pipeline_events share the same `event_id`."
               config:
                 severity: warn
       - name: event_recency
@@ -95,6 +101,7 @@ models:
       - name: severity
         data_tests:
           - accepted_values:
+              description: "`severity` only takes the expected values: ok, warning, error."
               arguments:
                 values: [ok, warning, error]
               config:
@@ -106,11 +113,13 @@ models:
       reason. Reasons overlap when a record has several; batch_quarantined_row_count is the total.
     data_tests:
       - unique_combination:
+          description: "One row per `batch_id` and `quarantine_reason`."
           arguments:
             columns: [batch_id, quarantine_reason]
           config:
             severity: warn
       - expression_is_true:
+          description: "A quarantine row never holds more records than its batch quarantined. A warning only."
           arguments:
             expression: "row_count <= batch_quarantined_row_count"
           config:

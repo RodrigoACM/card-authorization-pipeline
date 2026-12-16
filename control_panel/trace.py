@@ -268,9 +268,17 @@ def _artifacts(settings: Settings) -> tuple[dict, dict]:
     return manifest, results
 
 
+TEST_COMMANDS = {"build", "test", None}
+
+
 def dbt_tests(settings: Settings) -> dict:
     """Tests of the latest dbt invocation, failures and warnings first."""
     manifest, results = _artifacts(settings)
+    which = results.get("args", {}).get("which")
+    if which not in TEST_COMMANDS:
+        # `dbt docs generate` or `dbt run` would report compiled tests as "success".
+        raise NotFound(f"The latest dbt invocation (dbt {which}) ran no tests. "
+                       "Run dbt build or dbt test.")
     nodes = manifest.get("nodes", {})
     tests = []
     for result in results.get("results", []):

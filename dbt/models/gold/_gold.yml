@@ -6,35 +6,55 @@ models:
     columns:
       - name: calendar_date
         description: Primary key.
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of dim_date share the same `calendar_date`."
+          - not_null:
+              description: "`calendar_date` is filled on every row."
 
   - name: dim_hour
     description: Hours of the day, 0 to 23, with a label and day period.
     columns:
       - name: hour
         description: Primary key.
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of dim_hour share the same `hour`."
+          - not_null:
+              description: "`hour` is filled on every row."
 
   - name: dim_brand
     description: Fictional card brands (Viva, Blaster Card).
     columns:
       - name: brand
         description: Primary key.
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of dim_brand share the same `brand`."
+          - not_null:
+              description: "`brand` is filled on every row."
 
   - name: dim_card_variant
     description: Card variants (International, Gold, Platinum, Black/Infinite) and their report labels.
     columns:
       - name: card_variant
         description: Primary key.
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of dim_card_variant share the same `card_variant`."
+          - not_null:
+              description: "`card_variant` is filled on every row."
 
   - name: dim_response
     description: Fictional response codes, descriptions, and implied status.
     columns:
       - name: response_code
         description: Primary key.
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of dim_response share the same `response_code`."
+          - not_null:
+              description: "`response_code` is filled on every row."
 
   - name: fct_authorizations
     description: >
@@ -42,12 +62,15 @@ models:
       x response code grain. Counts are split by status so rates can be weighted by summing first.
     data_tests:
       - unique_combination:
+          description: "One row per `reference_date`, `hour`, `brand`, `card_variant` and `response_code`."
           arguments:
             columns: [reference_date, hour, brand, card_variant, response_code]
       - expression_is_true:
+          description: "Every authorization is approved, declined, or timed out: the three counts add up to authorization_count."
           arguments:
             expression: "approved_count + declined_count + timeout_count = authorization_count"
       - expression_is_true:
+          description: "The authorized, declined, and timed-out amounts add up to the requested amount."
           arguments:
             expression: >-
               authorized_amount_cents + declined_amount_cents + timeout_amount_cents
@@ -55,43 +78,57 @@ models:
     columns:
       - name: reference_date
         data_tests:
-          - not_null
+          - not_null:
+              description: "`reference_date` is filled on every row."
           - relationships:
+              description: "Every `reference_date` exists in dim_date (`calendar_date`)."
               arguments:
                 to: ref('dim_date')
                 field: calendar_date
       - name: hour
         data_tests:
-          - not_null
+          - not_null:
+              description: "`hour` is filled on every row."
           - relationships:
+              description: "Every `hour` exists in dim_hour (`hour`)."
               arguments:
                 to: ref('dim_hour')
                 field: hour
       - name: brand
         data_tests:
-          - not_null
+          - not_null:
+              description: "`brand` is filled on every row."
           - relationships:
+              description: "Every `brand` exists in dim_brand (`brand`)."
               arguments:
                 to: ref('dim_brand')
                 field: brand
       - name: card_variant
         data_tests:
-          - not_null
+          - not_null:
+              description: "`card_variant` is filled on every row."
           - relationships:
+              description: "Every `card_variant` exists in dim_card_variant (`card_variant`)."
               arguments:
                 to: ref('dim_card_variant')
                 field: card_variant
       - name: response_code
         data_tests:
-          - not_null
+          - not_null:
+              description: "`response_code` is filled on every row."
           - relationships:
+              description: "Every `response_code` exists in dim_response (`response_code`)."
               arguments:
                 to: ref('dim_response')
                 field: response_code
       - name: batch_id
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`batch_id` is filled on every row."
       - name: load_id
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`load_id` is filled on every row."
 
   - name: fct_daily_authorizations
     description: >
@@ -100,14 +137,17 @@ models:
       days above the threshold; they are published with an alert, never held back.
     data_tests:
       - expression_is_true:
+          description: "A day carries a decline alert exactly when its decline rate is above the threshold of the rule in effect on that day."
           arguments:
             expression: "is_decline_alert = coalesce(decline_rate > decline_rate_threshold, false)"
       - expression_is_true:
+          description: "The day's figures nest correctly: the peak hour fits in the day, the day in the month to date, the month in the year to date, and the volume rank starts at 1."
           arguments:
             expression: >-
               peak_hour_count <= total_count and total_count <= month_to_date_count
               and month_to_date_count <= year_to_date_count and year_to_date_volume_rank >= 1
       - expression_is_true:
+          description: "The average ticket is the authorized amount divided by the approved authorizations, in reais with two decimals."
           arguments:
             expression: >-
               average_ticket_brl is null
@@ -115,24 +155,35 @@ models:
     columns:
       - name: reference_date
         data_tests:
-          - unique
-          - not_null
+          - unique:
+              description: "No two rows of fct_daily_authorizations share the same `reference_date`."
+          - not_null:
+              description: "`reference_date` is filled on every row."
           - relationships:
+              description: "Every `reference_date` exists in dim_date (`calendar_date`)."
               arguments:
                 to: ref('dim_date')
                 field: calendar_date
       - name: batch_id
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of fct_daily_authorizations share the same `batch_id`."
+          - not_null:
+              description: "`batch_id` is filled on every row."
       - name: decline_rule_version
         description: Version of the decline-rate rule applied, from the alert_rules seed.
         data_tests:
-          - not_null
+          - not_null:
+              description: "`decline_rule_version` is filled on every row."
           - relationships:
+              description: "Every `decline_rule_version` exists in alert_rules (`rule_version`)."
               arguments:
                 to: ref('alert_rules')
                 field: rule_version
       - name: decline_rate_threshold
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`decline_rate_threshold` is filled on every row."
 
   - name: rpt_report_context
     description: >
@@ -141,11 +192,14 @@ models:
       check, and the report title.
     data_tests:
       - expression_is_true:
+          description: "The report title warns of a possible authorization issue exactly on a day with a decline alert."
           arguments:
             expression: "is_decline_alert = (report_title like '%Possible authorization issue')"
     columns:
       - name: reference_date
-        data_tests: [unique]
+        data_tests:
+          - unique:
+              description: "No two rows of rpt_report_context share the same `reference_date`."
 
   - name: rpt_daily_report
     description: >
@@ -155,18 +209,25 @@ models:
       and the one-row summary repeated on every row.
     data_tests:
       - expression_is_true:
+          description: "A day counts as published exactly when it has a total; a day that is not in Gold stays null, never zero."
           arguments:
             expression: "is_published = (total_count is not null)"
       - expression_is_true:
+          description: "A projected total appears only in the reference month, from the reference date on."
           arguments:
             expression: "projected_total_count is null or (is_reference_month and calendar_date >= report_reference_date)"
       - expression_is_true:
+          description: "Every comparison day (the last 3 days) is also one of the recent days."
           arguments:
             expression: "not is_comparison_day or is_recent_day"
     columns:
       - name: calendar_date
         description: "The day (one row per day, January 1 of the previous year to the end of the reference month)."
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of rpt_daily_report share the same `calendar_date`."
+          - not_null:
+              description: "`calendar_date` is filled on every row."
       - name: calendar_year
         description: "Year of calendar_date."
       - name: calendar_month
@@ -378,12 +439,15 @@ models:
       rpt_daily_report on hour_date = calendar_date. Column names never clash with the day table.
     data_tests:
       - expression_is_true:
+          description: "An hour is flagged as missing exactly when it has no total."
           arguments:
             expression: "is_missing_hour = (hour_total_count is null)"
     columns:
       - name: hour_start
         description: "Start of the hour (72 hours ending with the reference date)."
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`hour_start` is filled on every row."
       - name: hour_date
         description: "Day of the hour; relates to rpt_daily_report.calendar_date."
       - name: is_reference_date_hour
@@ -431,7 +495,11 @@ models:
     description: Every published day with amounts in BRL, calendar attributes, and the decline-rate rule applied.
     columns:
       - name: reference_date
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of rpt_daily_summary share the same `reference_date`."
+          - not_null:
+              description: "`reference_date` is filled on every row."
 
   - name: rpt_recent_days
     description: >
@@ -440,11 +508,16 @@ models:
       flagged for the comparison with the same weekdays of the previous week.
     data_tests:
       - expression_is_true:
+          description: "A day counts as published exactly when it has a total; a day that is not in Gold stays null, never zero."
           arguments:
             expression: "is_published = (total_count is not null)"
     columns:
       - name: calendar_date
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of rpt_recent_days share the same `calendar_date`."
+          - not_null:
+              description: "`calendar_date` is filled on every row."
 
   - name: rpt_month_daily
     description: >
@@ -452,20 +525,28 @@ models:
       projection for the rest of the month (last year's comparable day x growth factor).
     data_tests:
       - expression_is_true:
+          description: "A projected day has no actual total yet."
           arguments:
             expression: "not is_projection or total_count is null"
       - expression_is_true:
+          description: "Only the projected days and the reference date carry a projected total."
           arguments:
             expression: "(projected_total_count is null) or is_projection or is_reference_date"
       - expression_is_true:
+          description: "On the reference date the projected total equals the actual total, so the projection starts from the real figure."
           arguments:
             expression: "not is_reference_date or projected_total_count = total_count"
     columns:
       - name: calendar_date
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of rpt_month_daily share the same `calendar_date`."
+          - not_null:
+              description: "`calendar_date` is filled on every row."
       - name: baseline_method
         data_tests:
           - accepted_values:
+              description: "`baseline_method` only takes the expected values: same_event_last_year, same_weekday_last_year, group_median_last_year."
               arguments:
                 values: [same_event_last_year, same_weekday_last_year, group_median_last_year]
 
@@ -476,6 +557,7 @@ models:
     description: Day detail by brand and variant for every published day, with authorized amount and weighted average ticket.
     data_tests:
       - unique_combination:
+          description: "One row per `reference_date`, `brand` and `card_variant`."
           arguments:
             columns: [reference_date, brand, card_variant]
 
@@ -483,12 +565,15 @@ models:
     description: Hourly curve of the 72 hours ending with the reference date, by brand and variant. Missing hours are null, not zero.
     data_tests:
       - unique_combination:
+          description: "One row per `hour_start`, `brand` and `card_variant`."
           arguments:
             columns: [hour_start, brand, card_variant]
       - expression_is_true:
+          description: "An hour is flagged as missing exactly when it has no total."
           arguments:
             expression: "is_missing_hour = (total_count is null)"
       - expression_is_true:
+          description: "The hours are numbered 1 to 72."
           arguments:
             expression: "hour_sequence between 1 and 72"
 
@@ -496,4 +581,8 @@ models:
     description: Days of the reference year up to the reference date, ranked by total volume and by authorized amount.
     columns:
       - name: reference_date
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of rpt_day_ranking share the same `reference_date`."
+          - not_null:
+              description: "`reference_date` is filled on every row."

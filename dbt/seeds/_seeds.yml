@@ -5,22 +5,38 @@ seeds:
     description: Fictional response codes, their description, and the status each code implies.
     columns:
       - name: response_code
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of response_codes share the same `response_code`."
+          - not_null:
+              description: "`response_code` is filled on every row."
   - name: card_variants
     description: Card variants offered by both brands, with the short label used in reports.
     columns:
       - name: card_variant
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of card_variants share the same `card_variant`."
+          - not_null:
+              description: "`card_variant` is filled on every row."
   - name: holidays
     description: Holidays of the 2026 history and the 2027 demo, including Good Friday and Carnival.
     columns:
       - name: holiday_date
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of holidays share the same `holiday_date`."
+          - not_null:
+              description: "`holiday_date` is filled on every row."
   - name: card_brands
     description: Fictional card brands and their display order.
     columns:
       - name: brand
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of card_brands share the same `brand`."
+          - not_null:
+              description: "`brand` is filled on every row."
   - name: alert_rules
     description: >
       Versioned alert rules with effective dates. The rule in effect on a batch's reference date
@@ -28,19 +44,29 @@ seeds:
       never edit a past version.
     data_tests:
       - expression_is_true:
+          description: "A rule version ends on or after the day it starts."
           arguments:
             expression: "effective_to is null or effective_to >= effective_from"
       - expression_is_true:
+          description: "The decline-rate threshold is a share strictly between 0 and 1."
           arguments:
             expression: "threshold > 0 and threshold < 1"
     columns:
       - name: rule_version
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of alert_rules share the same `rule_version`."
+          - not_null:
+              description: "`rule_version` is filled on every row."
       - name: metric
         data_tests:
-          - not_null
+          - not_null:
+              description: "`metric` is filled on every row."
           - accepted_values:
+              description: "`metric` only takes the expected values: decline_rate."
               arguments:
                 values: [decline_rate]
       - name: effective_from
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`effective_from` is filled on every row."

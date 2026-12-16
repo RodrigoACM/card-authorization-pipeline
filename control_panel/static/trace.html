@@ -286,12 +286,12 @@ async function loadTests() {
   catch (e) { $("tests").innerHTML = `<tr><td colspan="4" class="err">${esc(e.message)}</td></tr>`; return; }
   $("tests-meta").textContent = `${data.command || "dbt"} · ${fmtWhen(data.generated_at)}`;
   $("test-counts").innerHTML = Object.entries(data.counts).map(([k, n]) =>
-    `<span class="pill ${k === "pass" ? "blue" : k === "warn" ? "orange" : "bad"}">${n} ${esc(k)}</span>`).join("");
+    `<span class="pill ${k === "pass" ? "good" : k === "warn" ? "orange" : "bad"}">${n} ${esc(k)}</span>`).join("");
   const draw = () => {
     const f = $("test-filter").value.toLowerCase();
     const rows = data.tests.filter((t) => !f || `${t.model} ${t.name}`.toLowerCase().includes(f));
     $("tests").innerHTML = rows.length ? rows.map((t) => `<tr>
-      <td><span class="pill ${t.status === "pass" ? "blue" : t.status === "warn" ? "orange" : "bad"}" title="${esc(t.message || "")}">${esc(t.status)}</span></td>
+      <td><span class="pill ${t.status === "pass" ? "good" : t.status === "warn" ? "orange" : "bad"}" title="${esc(t.message || "")}">${esc(t.status)}</span></td>
       <td>${esc(t.model)}${t.column ? `<span class="from"> · ${esc(t.column)}</span>` : ""}</td>
       <td><code>${esc(t.name)}</code></td><td class="num">${fmtInt(t.failures)}</td></tr>`).join("")
       : `<tr><td colspan="4" class="empty">No test matches.</td></tr>`;

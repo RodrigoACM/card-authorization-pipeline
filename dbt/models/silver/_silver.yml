@@ -5,18 +5,26 @@ models:
     description: One row per day with holidays, business days, and the comparison group used for volume checks.
     columns:
       - name: calendar_date
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of calendar_days share the same `calendar_date`."
+          - not_null:
+              description: "`calendar_date` is filled on every row."
       - name: comparison_group
         data_tests:
-          - not_null
+          - not_null:
+              description: "`comparison_group` is filled on every row."
           - accepted_values:
+              description: "`comparison_group` only takes the expected values: monday, tuesday, wednesday, thursday, friday, saturday, sunday_or_holiday."
               arguments:
                 values: [monday, tuesday, wednesday, thursday, friday, saturday, sunday_or_holiday]
       - name: seasonal_theme
         description: Report theme (banner pair and chart colors) for the day; 'normal' outside the retail event windows.
         data_tests:
-          - not_null
+          - not_null:
+              description: "`seasonal_theme` is filled on every row."
           - accepted_values:
+              description: "`seasonal_theme` only takes the expected values: normal, christmas, blackfriday, cybermonday, mothersday, easter, valentinesday."
               arguments:
                 values: [normal, christmas, blackfriday, cybermonday, mothersday, easter, valentinesday]
 
@@ -26,92 +34,125 @@ models:
       x response code grain, with response descriptions, amounts by status, and calendar attributes.
     data_tests:
       - unique_combination:
+          description: "One row per `reference_date`, `hour`, `brand`, `card_variant` and `response_code`."
           arguments:
             columns: [reference_date, hour, brand, card_variant, response_code]
       - unique_combination:
+          description: "One row per `batch_id` and `record_number`."
           arguments:
             columns: [batch_id, record_number]
       - expression_is_true:
+          description: "An approved authorization always has a requested amount above zero."
           arguments:
             expression: "status <> 'approved' or requested_amount_cents > 0"
       - expression_is_true:
+          description: "The largest single request of a group never exceeds the group's requested amount."
           arguments:
             expression: "max_requested_amount_cents <= requested_amount_cents"
       - expression_is_true:
+          description: "The authorized, declined, and timed-out amounts add up to the requested amount."
           arguments:
             expression: >-
               authorized_amount_cents + declined_amount_cents + timeout_amount_cents
               = requested_amount_cents
     columns:
       - name: batch_id
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`batch_id` is filled on every row."
       - name: load_id
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`load_id` is filled on every row."
       - name: reference_date
         data_tests:
-          - not_null
+          - not_null:
+              description: "`reference_date` is filled on every row."
           - relationships:
+              description: "Every `reference_date` exists in calendar_days (`calendar_date`)."
               arguments:
                 to: ref('calendar_days')
                 field: calendar_date
       - name: hour
         data_tests:
-          - not_null
+          - not_null:
+              description: "`hour` is filled on every row."
           - accepted_values:
+              description: "`hour` only takes the expected values: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23."
               arguments:
                 values: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
                 quote: false
       - name: brand
         data_tests:
-          - not_null
+          - not_null:
+              description: "`brand` is filled on every row."
           - accepted_values:
+              description: "`brand` only takes the expected values: Viva, Blaster Card."
               arguments:
                 values: [Viva, Blaster Card]
       - name: card_variant
         data_tests:
-          - not_null
+          - not_null:
+              description: "`card_variant` is filled on every row."
           - relationships:
+              description: "Every `card_variant` exists in card_variants (`card_variant`)."
               arguments:
                 to: ref('card_variants')
                 field: card_variant
       - name: response_code
         data_tests:
-          - not_null
+          - not_null:
+              description: "`response_code` is filled on every row."
           - relationships:
+              description: "Every `response_code` exists in response_codes (`response_code`)."
               arguments:
                 to: ref('response_codes')
                 field: response_code
       - name: response_description
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`response_description` is filled on every row."
       - name: status
         data_tests:
-          - not_null
+          - not_null:
+              description: "`status` is filled on every row."
           - accepted_values:
+              description: "`status` only takes the expected values: approved, declined, timeout."
               arguments:
                 values: [approved, declined, timeout]
       - name: authorization_count
         data_tests:
-          - not_null
+          - not_null:
+              description: "`authorization_count` is filled on every row."
           - expression_is_true:
+              description: "Every group holds at least one authorization."
               arguments:
                 expression: "authorization_count > 0"
       - name: requested_amount_cents
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`requested_amount_cents` is filled on every row."
       - name: max_requested_amount_cents
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`max_requested_amount_cents` is filled on every row."
       - name: is_business_day
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`is_business_day` is filled on every row."
 
   - name: authorization_quarantine
     description: Every record of an invalid batch, with the reasons it was held back.
     data_tests:
       - unique_combination:
+          description: "One row per `batch_id` and `record_number`."
           arguments:
             columns: [batch_id, record_number]
     columns:
       - name: quarantine_reasons
         data_tests:
           - expression_is_true:
+              description: "Every quarantined record carries at least one reason."
               arguments:
                 expression: "cardinality(quarantine_reasons) > 0"
 
@@ -119,17 +160,24 @@ models:
     description: Quality status of each batch in Bronze. Only a valid batch may be published.
     columns:
       - name: batch_id
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of batch_quality share the same `batch_id`."
+          - not_null:
+              description: "`batch_id` is filled on every row."
       - name: quality_status
         data_tests:
-          - not_null
+          - not_null:
+              description: "`quality_status` is filled on every row."
           - accepted_values:
+              description: "`quality_status` only takes the expected values: valid, invalid."
               arguments:
                 values: [valid, invalid]
       - name: missing_hours
         description: Hours with no record. Reported as missing data, never as zero volume.
         data_tests:
           - expression_is_true:
+              description: "A batch holds all 24 hours of the day. A warning only: a missing hour is an anomaly to look at, not a reason to block the day."
               name: batch_quality_has_all_24_hours
               arguments:
                 expression: "cardinality(missing_hours) = 0"
@@ -141,11 +189,16 @@ models:
     description: Daily totals, approval, decline, and timeout rates, and average ticket of valid batches.
     columns:
       - name: reference_date
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of daily_summary share the same `reference_date`."
+          - not_null:
+              description: "`reference_date` is filled on every row."
       - name: decline_rate
         description: declined / (approved + declined). Timeouts do not enter the rate. Informational, never blocks a batch.
         data_tests:
           - expression_is_true:
+              description: "The decline rate is a share between 0 and 1."
               arguments:
                 expression: "decline_rate between 0 and 1"
 
@@ -156,14 +209,23 @@ models:
       is skipped while fewer than four comparable days exist.
     columns:
       - name: batch_id
-        data_tests: [unique, not_null]
+        data_tests:
+          - unique:
+              description: "No two rows of volume_check share the same `batch_id`."
+          - not_null:
+              description: "`batch_id` is filled on every row."
       - name: comparison_group
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`comparison_group` is filled on every row."
       - name: is_low_volume
         description: Valid data held for a human decision. Never rejected automatically.
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              description: "`is_low_volume` is filled on every row."
       - name: volume_ratio
         data_tests:
           - expression_is_true:
+              description: "The volume ratio, when there is one, is never negative."
               arguments:
                 expression: "volume_ratio is null or volume_ratio >= 0"
