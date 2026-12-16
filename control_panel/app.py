@@ -9,6 +9,7 @@ site cannot send without a CORS preflight that this app never answers.
 """
 
 from datetime import date
+import os
 from pathlib import Path
 from urllib.error import URLError
 
@@ -18,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from generator import SCENARIOS
 
-from . import recent, rules, tableau, trace
+from . import recent, release, rules, tableau, trace
 from .batches import EXPECTED, BatchRequestError, BatchSender
 from .config import ALLOWED_DATABASE, Settings, TargetNotAllowed
 from .services import ServiceManager, UnknownService
@@ -47,8 +48,14 @@ def require_panel_header(request: Request) -> None:
 def create_app(settings: Settings | None = None, services: ServiceManager | None = None,
                sender: BatchSender | None = None, recent_reader=recent.recent_batches,
                open_workbook=tableau.open_workbook,
-               deployments_reader=recent.recent_deployments, trace_reader=trace) -> FastAPI:
+               deployments_reader=recent.recent_deployments, trace_reader=trace,
+               github: release.GitHub | None = None, state_dir: Path | None = None,
+               prod_repository: Path | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
+    github = github or release.GitHub(release.repository_slug(settings.github_url),
+                                      release.read_token())
+    prod_repository = prod_repository or Path(
+        os.environ.get("AUTH_PROD_DIR", "/mnt/c/Projetos/Pipeline-prod"))
     services = services or ServiceManager()
     sender = sender or BatchSender(settings)
     app = FastAPI(title="Card Authorization Control Panel", version="1.0")
@@ -83,6 +90,11 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
     def trace_page():
         # One batch, layer by layer: totals, decisions, rows, tests, and lineage.
         return FileResponse(STATIC / "trace.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/release", include_in_schema=False)
+    def release_page():
+        # One change from its pull request to production, live.
+        return FileResponse(STATIC / "release.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/favicon.svg", include_in_schema=False)
     @app.get("/favicon.ico", include_in_schema=False)
@@ -187,6 +199,14 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
             raise HTTPException(
                 status_code=502, detail=f"Could not read the deployment history: {error}"
             ) from None
+
+    @app.get("/api/release")
+    def release_flow(pr: int | None = None):
+        return release.release_view(github, settings.repository, prod_repository, pr)
+
+    @app.get("/api/release/local")
+    def release_local():
+        return release.local_progress(state_dir)
 
     def read_trace(function, *args, **kwargs):
         try:
