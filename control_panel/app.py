@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from generator import SCENARIOS
 
-from . import recent, rules, tableau
+from . import recent, rules, tableau, trace
 from .batches import EXPECTED, BatchRequestError, BatchSender
 from .config import ALLOWED_DATABASE, Settings, TargetNotAllowed
 from .services import ServiceManager, UnknownService
@@ -47,7 +47,7 @@ def require_panel_header(request: Request) -> None:
 def create_app(settings: Settings | None = None, services: ServiceManager | None = None,
                sender: BatchSender | None = None, recent_reader=recent.recent_batches,
                open_workbook=tableau.open_workbook,
-               deployments_reader=recent.recent_deployments) -> FastAPI:
+               deployments_reader=recent.recent_deployments, trace_reader=trace) -> FastAPI:
     settings = settings or Settings.from_env()
     services = services or ServiceManager()
     sender = sender or BatchSender(settings)
@@ -78,6 +78,11 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
     def diagram():
         # How the pipeline works: flow, Airflow tasks, dbt lineage, and Git flow.
         return FileResponse(STATIC / "diagram.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/trace", include_in_schema=False)
+    def trace_page():
+        # One batch, layer by layer: totals, decisions, rows, tests, and lineage.
+        return FileResponse(STATIC / "trace.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/favicon.svg", include_in_schema=False)
     @app.get("/favicon.ico", include_in_schema=False)
@@ -177,6 +182,32 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
             raise HTTPException(
                 status_code=502, detail=f"Could not read the deployment history: {error}"
             ) from None
+
+    def read_trace(function, *args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except (TargetNotAllowed, HTTPException):
+            raise
+        except trace.NotFound as error:
+            raise HTTPException(status_code=404, detail=str(error)) from None
+        except Exception as error:  # The database may simply be down.
+            raise HTTPException(status_code=502, detail=f"Could not read the trace: {error}") from None
+
+    @app.get("/api/trace/{batch_id}")
+    def trace_view(batch_id: str):
+        return read_trace(trace_reader.batch_trace, settings, batch_id)
+
+    @app.get("/api/trace/{batch_id}/layers/{layer}")
+    def trace_layer(batch_id: str, layer: str, page: int = 0):
+        return read_trace(trace_reader.layer_page, settings, batch_id, layer, page)
+
+    @app.get("/api/dbt/tests")
+    def dbt_tests_view():
+        return read_trace(trace_reader.dbt_tests, settings)
+
+    @app.get("/api/lineage/{layer}/{column}")
+    def lineage_view(layer: str, column: str):
+        return read_trace(trace_reader.column_lineage, settings, layer, column)
 
     @app.get("/api/rules")
     def rule_view(on: date | None = None):

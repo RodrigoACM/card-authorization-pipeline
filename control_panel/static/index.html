@@ -193,6 +193,7 @@
   </div>
   <div class="header-pills">
     <a class="pill orange plain diagram-pill" href="/diagram" title="Flow, Airflow tasks, dbt lineage, and Git flow">How it works · diagram</a>
+    <a class="pill blue plain diagram-pill" href="/trace" title="One batch from its manifest to Gold: totals, decisions, rows, tests, and lineage">Trace a batch</a>
     <span class="pill blue" id="target-pill">…</span>
     <span class="pill orange plain">production locked</span>
   </div>
@@ -584,7 +585,7 @@ async function loadBatches() {
   if (!rows.length) { $("batches").innerHTML = `<tr><td colspan="6" class="note">No loads yet.</td></tr>`; return; }
 
   $("batches").innerHTML = rows.slice(0, 10).map((b) => `<tr>
-    <td class="date">${esc(b.reference_date)}</td>
+    <td class="date"><a href="/trace?batch=${encodeURIComponent(b.batch_id)}" title="Trace this batch">${esc(b.reference_date)}</a></td>
     <td><span class="pill ${b.load_status === "loaded" ? "blue" : b.load_status === "failed" ? "bad" : "orange"}">${esc(b.load_status)}</span></td>
     <td>${qualityPill(b)}</td>
     <td class="num">${fmtInt(b.loaded_authorization_count)}</td>

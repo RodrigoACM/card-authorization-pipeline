@@ -683,6 +683,45 @@ class GoldPostgresTest(unittest.TestCase):
                             "WHERE dag_run_id = 'backfill'")
                 raise psycopg.errors.QueryCanceled("roll back")
 
+    def test_trace_page_reads_a_batch_layer_by_layer(self):
+        import psycopg
+
+        from control_panel import trace
+        from control_panel.config import Settings
+
+        database = self.conn.execute("SELECT current_database()").fetchone()[0]
+        settings = Settings.from_env({"AUTH_DB_NAME": database})
+        reader = dict(
+            connector=lambda s: psycopg.connect(
+                TEST_DATABASE_URL, options="-c default_transaction_read_only=on"),
+            expected_database=database,
+        )
+        batch = self.batches[REFERENCE_DATE]
+        found = trace.batch_trace(settings, batch["batch_id"], **reader)
+        self.assertEqual([layer["stage"] for layer in found["layers"]],
+                         ["manifest", "bronze", "silver_and_quarantine", "gold", "gold_daily"])
+        self.assertTrue(all(layer["matches"] for layer in found["layers"]))
+        self.assertEqual({e["kind"] for e in found["events"]} >= {"load", "quality"}, True)
+
+        page = trace.layer_page(settings, batch["batch_id"], "silver", 1, **reader)
+        self.assertEqual((page["total"], len(page["rows"])), (batch["row_count"], trace.PAGE_SIZE))
+        self.assertEqual(page["rows"][0]["record_number"], trace.PAGE_SIZE + 1)
+        rejected = trace.layer_page(settings, self.batches[date(2027, 2, 9)]["batch_id"],
+                                    "quarantine", 0, **reader)
+        self.assertEqual(rejected["columns"][0]["name"], "quarantine_reasons")
+
+        steps = trace.column_lineage(settings, "gold", "brand", **reader)["steps"]
+        self.assertEqual([s["node"] for s in steps], [
+            "fct_authorizations", "authorizations", "int_authorization_records_checked",
+            "authorization_records"])
+        computed = trace.column_lineage(settings, "gold", "declined_count", **reader)["steps"]
+        self.assertTrue(computed[0]["computed_here"])
+        self.assertIn("declined", computed[0]["sql"])
+        with self.assertRaises(trace.NotFound):
+            trace.batch_trace(settings, "authorizations-1999-01-01", **reader)
+        with self.assertRaises(trace.NotFound):
+            trace.column_lineage(settings, "gold", "no_such_column", **reader)
+
     def test_publication_is_audited_and_the_alert_is_emailed_once(self):
         from publication import NotPublished, read_publication, record_publication
 

@@ -12,6 +12,7 @@ from control_panel import rules, tableau
 from control_panel.app import create_app
 from control_panel.batches import BatchSender, render_batch
 from control_panel.config import REPOSITORY, Settings, TargetNotAllowed
+from control_panel import trace
 from control_panel.recent import build_query, recent_batches, recent_deployments
 from control_panel.services import ServiceManager
 from generator import generate_batch, write_batch
@@ -234,6 +235,25 @@ class RecentBatchesTest(unittest.TestCase):
                 recent_deployments(prod, connector=lambda settings: self.fail("connected"))
 
 
+class FakeTrace:
+    NotFound = trace.NotFound
+
+    def batch_trace(self, settings, batch_id):
+        trace._check_batch(batch_id)
+        return {"batch_id": batch_id}
+
+    def layer_page(self, settings, batch_id, layer, page):
+        if layer not in trace.LAYERS:
+            raise trace.NotFound(layer)
+        return {"layer": layer, "page": page}
+
+    def dbt_tests(self, settings):
+        raise trace.NotFound("No dbt artifacts yet")
+
+    def column_lineage(self, settings, layer, column):
+        return {"layer": layer, "column": column, "steps": []}
+
+
 class PanelAppTest(PanelTestCase):
     def setUp(self):
         super().setUp()
@@ -247,6 +267,7 @@ class PanelAppTest(PanelTestCase):
             recent_reader=lambda settings: [{"batch_id": "authorizations-2026-12-31"}],
             open_workbook=self.fake_open,
             deployments_reader=lambda settings: [{"commit_sha": "a" * 40, "kind": "deploy"}],
+            trace_reader=FakeTrace(),
         )
         self.client = self.enterContext(TestClient(app))
         self.headers = {"X-Control-Panel": "1"}
@@ -272,6 +293,16 @@ class PanelAppTest(PanelTestCase):
         self.assertEqual(self.client.get("/api/batches/recent").json()[0]["batch_id"],
                          "authorizations-2026-12-31")
         self.assertEqual(self.client.get("/api/deployments").json()[0]["kind"], "deploy")
+        self.assertIn("Trace", self.client.get("/trace").text)
+        self.assertEqual(self.client.get("/api/trace/authorizations-2027-01-30").json()["batch_id"],
+                         "authorizations-2027-01-30")
+        self.assertEqual(self.client.get("/api/trace/x;drop").status_code, 404)
+        self.assertEqual(self.client.get("/api/trace/authorizations-2027-01-30/layers/gold",
+                                         params={"page": 2}).json()["page"], 2)
+        self.assertEqual(self.client.get(
+            "/api/trace/authorizations-2027-01-30/layers/audit.secrets").status_code, 404)
+        self.assertEqual(self.client.get("/api/dbt/tests").status_code, 404)
+        self.assertEqual(self.client.get("/api/lineage/gold/brand").json()["column"], "brand")
         rule_view = self.client.get("/api/rules", params={"on": "2027-02-15"}).json()
         self.assertEqual(rule_view["rule_in_effect"]["rule_version"], "decline_rate_v2")
 
