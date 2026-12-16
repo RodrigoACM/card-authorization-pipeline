@@ -56,6 +56,8 @@ class FakeConnection:
             rows = [(v,) for v in self.store["applied"]]
         elif "to_regclass" in sql:
             rows = [("audit.deployments",)]
+        elif "information_schema.columns" in sql:
+            rows = [(1,)] if self.store.get("kind") else []
         elif sql.strip().startswith("INSERT"):
             self.store["records"].append(params)
         return Rows(rows)
@@ -196,6 +198,44 @@ class DeploymentTest(unittest.TestCase):
         head = subprocess.run(["git", "-C", str(self.target), "rev-parse", "HEAD"],
                               capture_output=True, text=True).stdout.strip()
         self.assertEqual(head, newer)
+
+    def test_rollback_returns_to_an_earlier_commit_and_records_it(self):
+        self.store["kind"] = True
+        good = commit(self.source, "dags/new.py", "x = 1")
+        self.deployment(good).execute()
+        bad = commit(self.source, "dags/new.py", "x = 2")
+        self.deployment(bad).execute()
+        airflow = FakeAirflow()
+        self.deployment(good, airflow, rollback=True).execute()
+        self.assertEqual(git(self.target, "rev-parse", "HEAD"), good)
+        self.assertEqual(git(self.target, "rev-parse", "--abbrev-ref", "HEAD"), "develop")
+        self.assertEqual(airflow.paused_calls, [True, False])
+        record = self.store["records"][-1]
+        self.assertEqual((record[1], record[2], record[4], record[-1]),
+                         (good, bad, "succeeded", "rollback"))
+        # The next merge fast-forwards from the rolled-back commit as usual.
+        fixed = commit(self.source, "dags/new.py", "x = 3")
+        self.deployment(fixed).execute()
+        self.assertEqual(git(self.target, "rev-parse", "HEAD"), fixed)
+        self.assertEqual(self.store["records"][-1][-1], "deploy")
+
+    def test_rollback_never_goes_behind_an_applied_migration(self):
+        migrated = commit(self.source, "sql/migrations/002_more.sql", "-- more")
+        self.deployment(migrated).execute()
+        self.assertIn("002_more", self.store["applied"])
+        airflow = FakeAirflow()
+        with self.assertRaisesRegex(DeployError, "Migrations only go forward"):
+            self.deployment(self.first, airflow, rollback=True).execute()
+        self.assertEqual(git(self.target, "rev-parse", "HEAD"), migrated)
+        self.assertEqual(airflow.paused_calls, [])
+        self.assertEqual(self.store["records"][-1][4], "failed")
+
+    def test_rollback_only_goes_back(self):
+        newer = commit(self.source, "dags/new.py", "x = 1")
+        with self.assertRaisesRegex(DeployError, "only goes back"):
+            self.deployment(newer, rollback=True).execute()
+        with self.assertRaisesRegex(DeployError, "only goes back"):
+            self.deployment(self.first, rollback=True).execute()
 
 
 class ImportErrorsTest(unittest.TestCase):

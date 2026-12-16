@@ -1,0 +1,60 @@
+name: Rollback
+
+# Started by hand (Actions -> Rollback -> Run workflow): puts an environment
+# back on an earlier commit of its branch, such as a production release tag.
+# Runs the current deploy.py from the branch head, so the rollback logic is
+# always the newest. A commit older than a migration already applied is
+# refused: migrations only go forward (docs/rollback.md).
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to roll back
+        type: choice
+        options: [prod, dev]
+        required: true
+      ref:
+        description: Release tag or commit to go back to (e.g. prod-2026.12.16-7)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  # Shares the deployment's group: never runs beside a deployment.
+  group: deploy-${{ inputs.environment == 'prod' && 'main' || 'develop' }}
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Roll back ${{ inputs.environment == 'prod' && 'production' || 'development' }} to ${{ inputs.ref }}
+    runs-on: [self-hosted, linux, cap-deploy]
+    timeout-minutes: 90
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      BRANCH: ${{ inputs.environment == 'prod' && 'main' || 'develop' }}
+      REF: ${{ inputs.ref }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.environment == 'prod' && 'main' || 'develop' }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the commit and check it belongs to its branch
+        id: target
+        run: |
+          git fetch --quiet --tags origin
+          sha="$(git rev-parse --verify --quiet "$REF^{commit}")" \
+            || { echo "::error::$REF is not a tag or commit of this repository."; exit 1; }
+          git merge-base --is-ancestor "$sha" "origin/$BRANCH" \
+            || { echo "::error::$REF is not in the history of $BRANCH."; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Rolling $ENVIRONMENT back to $sha ($REF)."
+      - name: Roll back
+        run: >
+          "$HOME/.venvs/airflow/bin/python" deploy.py --rollback
+          --environment "$ENVIRONMENT"
+          --sha "${{ steps.target.outputs.sha }}"
+          --source "$GITHUB_WORKSPACE"
+          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

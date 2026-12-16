@@ -46,7 +46,8 @@ def require_panel_header(request: Request) -> None:
 
 def create_app(settings: Settings | None = None, services: ServiceManager | None = None,
                sender: BatchSender | None = None, recent_reader=recent.recent_batches,
-               open_workbook=tableau.open_workbook) -> FastAPI:
+               open_workbook=tableau.open_workbook,
+               deployments_reader=recent.recent_deployments) -> FastAPI:
     settings = settings or Settings.from_env()
     services = services or ServiceManager()
     sender = sender or BatchSender(settings)
@@ -164,6 +165,17 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
         except Exception as error:  # The database may simply be down.
             raise HTTPException(
                 status_code=502, detail=f"Could not read the audit tables: {error}"
+            ) from None
+
+    @app.get("/api/deployments")
+    def deployments_view():
+        try:
+            return deployments_reader(settings)
+        except TargetNotAllowed:
+            raise
+        except Exception as error:  # The database may simply be down.
+            raise HTTPException(
+                status_code=502, detail=f"Could not read the deployment history: {error}"
             ) from None
 
     @app.get("/api/rules")

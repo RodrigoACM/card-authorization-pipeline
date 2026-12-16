@@ -39,3 +39,24 @@ jobs:
           --sha "$GITHUB_SHA"
           --source "$GITHUB_WORKSPACE"
           --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+  release:
+    # A production deployment becomes a GitHub release: a tag to roll back to,
+    # with the merged pull requests as notes. Runs on a GitHub-hosted machine,
+    # so the write token never reaches the self-hosted runner.
+    name: Tag the production release
+    needs: deploy
+    if: github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="prod-$(date -u +%Y.%m.%d)-${GITHUB_RUN_NUMBER}"
+          previous="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Production $tag" --generate-notes ${previous:+--notes-start-tag "$previous"}
+          echo "Released $tag. Roll back to it with Actions -> Rollback (ref: $tag)."
