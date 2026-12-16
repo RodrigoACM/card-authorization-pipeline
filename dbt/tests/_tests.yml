@@ -1,0 +1,58 @@
+version: 2
+
+# Singular tests (one SQL file each in this folder). Each query returns the rows
+# that break the rule, so an empty result means the test passes.
+data_tests:
+  - name: assert_alert_rules_do_not_overlap
+    description: >
+      Two versions of the same alert rule never apply on the same day, so each reference date has
+      exactly one decline-rate threshold. Returns the days covered by more than one version.
+
+  - name: assert_gold_publishes_only_accepted_loads
+    description: >
+      Gold holds only loads whose latest quality decision is accepted: a rejected, pending, or
+      replaced load never reaches the report. Returns the Gold days that break this.
+
+  - name: assert_gold_reconciles_with_silver
+    description: >
+      Every published day carries exactly the Silver totals of its batch: authorization counts,
+      amounts by status, and the largest request. Returns the days where Gold and Silver differ.
+
+  - name: assert_holiday_calendar
+    description: >
+      The calendar holds the agreed holidays and retail events: the ten national holidays of 2026
+      (Good Friday on April 3), Carnival on February 8 and 9, 2027, and Black Friday (the day after
+      the fourth Thursday of November), its weekend, and Cyber Monday in 2026 and 2027.
+
+  - name: assert_pipeline_health_matches_gold
+    description: >
+      The pipeline-health views agree with Gold and Silver: every published day is marked
+      published, every loaded day appears, and every batch with quarantined records shows up in
+      the quarantine view.
+
+  - name: assert_report_summary_figures
+    description: >
+      The summary figures of the daily report agree with the days and hours they summarize: month
+      and year to date, peak hour, the reference day's rank, the year's busiest day, and the
+      projected month.
+
+  - name: assert_reporting_grids_are_complete
+    description: >
+      The reporting grids always hold every slot, so missing data shows as missing instead of
+      disappearing: the recent days, 72 hours for each brand and variant, and every day of the
+      reference month.
+
+  - name: assert_seasonal_theme_windows
+    description: >
+      The report theme follows the retail event windows: from 7 days before each event through the
+      event day (Black Friday through its Sunday, Cyber Monday alone). Checked on 2026 dates.
+
+  - name: assert_silver_and_quarantine_reconcile_with_bronze
+    description: >
+      Every Bronze record ends up in exactly one place, Silver or quarantine. Returns the batches
+      where the rows or authorizations do not add up.
+
+  - name: assert_valid_batches_match_manifest
+    description: >
+      A valid batch in Silver matches the manifest totals (rows and authorizations) that the Bronze
+      load recorded in the audit. Returns the batches that do not.

@@ -255,6 +255,29 @@ class FakeTrace:
         return {"layer": layer, "column": column, "steps": []}
 
 
+class DbtTestsTest(PanelTestCase):
+    def write_artifacts(self, which, status):
+        target = self.root / "dbt" / "target"
+        target.mkdir(parents=True)
+        test_id = "test.card_authorizations.assert_x"
+        (target / "manifest.json").write_text(json.dumps(
+            {"nodes": {test_id: {"resource_type": "test", "name": "assert_x"}}}))
+        (target / "run_results.json").write_text(json.dumps({
+            "args": {"which": which}, "metadata": {"generated_at": "2026-12-16T01:00:00Z"},
+            "results": [{"unique_id": test_id, "status": status, "failures": 0}]}))
+
+    def test_reads_the_tests_of_a_build(self):
+        self.write_artifacts("build", "pass")
+        found = trace.dbt_tests(self.settings)
+        self.assertEqual(found["counts"], {"pass": 1})
+
+    def test_refuses_an_invocation_that_ran_no_tests(self):
+        # dbt docs generate reports every compiled test as "success".
+        self.write_artifacts("generate", "success")
+        with self.assertRaises(trace.NotFound):
+            trace.dbt_tests(self.settings)
+
+
 class PanelAppTest(PanelTestCase):
     def setUp(self):
         super().setUp()
