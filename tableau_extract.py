@@ -18,9 +18,12 @@ Columns of a related table that repeat a name already used in its data source
 get the table's prefix (event_, quarantine_), so Tableau keeps every field
 name as is.
 
-The file is written next to the target and then moved over it, so a failed
-build never leaves a half-written extract. If Tableau holds the file open on
-Windows the move fails; close the workbook and run the task again.
+The file is written next to the target, checked against its data contract
+(contracts/tableau_extract.json, see extract_contract.py), and only then moved
+over it, so a failed build or a contract mismatch never replaces the published
+extract. The extract it replaces is kept as card_authorizations.previous.hyper,
+to roll Tableau back by hand. If Tableau holds the file open on Windows the
+move fails; close the workbook and run the task again.
 
 Command line:
 
@@ -36,6 +39,7 @@ from datetime import datetime
 from decimal import Decimal
 import os
 from pathlib import Path
+import shutil
 import uuid
 
 SCHEMA = "Extract"
@@ -119,11 +123,20 @@ def extract_names(conn) -> dict[str, list[tuple[str, str, str]]]:
     return names
 
 
-def build_extract(conn, output: Path) -> dict[str, int]:
-    """Write every extract table to output (atomically). Returns rows per table."""
+def previous_path(output: Path) -> Path:
+    return output.with_name(f"{output.stem}.previous{output.suffix}")
+
+
+def build_extract(conn, output: Path, contract: dict | None = None) -> dict[str, int]:
+    """Write every extract table to output (atomically), after checking the new
+    file against the contract. Returns rows per table."""
     from tableauhyperapi import (
         Connection, CreateMode, HyperProcess, Inserter, TableDefinition, TableName, Telemetry,
     )
+
+    from extract_contract import ExtractContractError, load_contract, validate
+
+    contract = contract or load_contract()
 
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -148,6 +161,11 @@ def build_extract(conn, output: Path) -> dict[str, int]:
                         inserter.add_rows([_value(v) for v in row] for row in rows)
                         inserter.execute()
                     counts[table.view] = len(rows)
+                problems = validate(hyper_conn, contract)
+                if problems:
+                    raise ExtractContractError(problems)
+        if output.exists():
+            shutil.copy2(output, previous_path(output))
         os.replace(tmp, output)
     finally:
         if tmp.exists():

@@ -509,6 +509,36 @@ class GoldPostgresTest(unittest.TestCase):
             self.assertEqual(len(fields), len(set(fields)), main)
         self.assertIn("event_batch_id", [name for _, name, _ in names["rpt_pipeline_events"]])
 
+    def test_extract_that_breaks_its_contract_never_replaces_the_published_one(self):
+        try:
+            import tableauhyperapi  # noqa: F401
+        except ImportError:
+            self.skipTest("tableauhyperapi is not installed")
+        import copy
+        import tempfile
+        from pathlib import Path
+
+        from extract_contract import ExtractContractError, check_file, load_contract
+        from tableau_extract import build_extract, previous_path
+
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "card_authorizations.hyper"
+            build_extract(self.conn, output)  # Validated against the versioned contract.
+            self.assertEqual(check_file(output), [])
+            published = output.read_bytes()
+
+            broken = copy.deepcopy(load_contract())
+            broken["tables"][0]["columns"][1]["name"] = "renamed_in_tableau"
+            with self.assertRaises(ExtractContractError) as raised:
+                build_extract(self.conn, output, broken)
+            self.assertIn("rpt_daily_report.renamed_in_tableau is missing", raised.exception.problems)
+            self.assertEqual(output.read_bytes(), published)
+            self.assertFalse(previous_path(output).exists())
+            self.assertEqual(list(Path(folder).glob(".building-*")), [])
+
+            build_extract(self.conn, output)
+            self.assertEqual(previous_path(output).read_bytes(), published)
+
     def test_publication_is_audited_and_the_alert_is_emailed_once(self):
         from publication import NotPublished, read_publication, record_publication
 
