@@ -67,6 +67,7 @@
   .env .name { font-size: 12px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; color: var(--muted); }
   .env .sha { font: 700 30px ui-monospace, Consolas, monospace; margin: 8px 0 2px; color: var(--blue); text-shadow: 0 0 20px var(--blue-glow); }
   .env.prod .sha { color: var(--orange); text-shadow: 0 0 20px var(--orange-glow); }
+  .env .hash { font: 600 15px ui-monospace, Consolas, monospace; color: var(--muted); text-shadow: none; margin-left: 12px; }
   .env .subject { color: var(--ink); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .env .meta { color: var(--muted); font-size: 12px; margin-top: 4px; }
   .env.flash::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: var(--radius);
@@ -183,14 +184,14 @@
 <main>
   <section class="card env dev span-6" id="env-dev">
     <div class="label"><span class="name">Development · develop</span><span class="pill" id="dev-state">…</span></div>
-    <div class="sha" id="dev-sha">·······</div>
+    <div class="sha"><span id="dev-sha">·······</span><span class="hash" id="dev-hash"></span></div>
     <div class="subject" id="dev-subject">&nbsp;</div>
     <div class="meta" id="dev-meta">&nbsp;</div>
     <div class="bar" id="dev-bar"><i></i></div>
   </section>
   <section class="card env prod span-6" id="env-prod">
     <div class="label"><span class="name">Production · main</span><span class="pill" id="prod-state">…</span></div>
-    <div class="sha" id="prod-sha">·······</div>
+    <div class="sha"><span id="prod-sha">·······</span><span class="hash" id="prod-hash"></span></div>
     <div class="subject" id="prod-subject">&nbsp;</div>
     <div class="meta" id="prod-meta">&nbsp;</div>
     <div class="bar" id="prod-bar"><i></i></div>
@@ -292,7 +293,7 @@ function stages(flow) {
     say: { running: "Deploying to production", succeeded: "Production updated", failed: "Production deployment failed" }[prod.state] });
   const rel = flow.release;
   list.push({ key: "release", icon: "tag", title: "Release", state: rel ? "succeeded" : prod.state === "succeeded" ? "running" : "waiting",
-    detail: rel ? `<code>${esc(rel.tag)}</code>` : prod.state === "succeeded" ? "tagging…" : "prod-YYYY.MM.DD-N", url: rel?.url,
+    detail: rel ? `<code>${esc(rel.tag)}</code>` : prod.state === "succeeded" ? "tagging…" : "vX.Y.Z", url: rel?.url,
     say: rel ? `Released ${rel.tag}` : null });
   list.push({ key: "cleanup", icon: "broom", title: "Delete the branch", optional: true,
     state: flow.branch_deleted ? "succeeded" : pr.merged_at ? "waiting" : "waiting",
@@ -404,9 +405,10 @@ function renderEnv(env) {
   if (sha && versions[env] && versions[env] !== sha) { const card = $(`env-${env}`); card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash");
     announce(`${env === "dev" ? "Development" : "Production"} now runs ${short(sha)}`, "ok"); }
   if (sha) versions[env] = sha;
-  $(`${env}-sha`).textContent = sha ? short(sha) : "·······";
+  $(`${env}-sha`).textContent = v?.version || (sha ? short(sha) : "·······");
+  $(`${env}-hash`).textContent = v?.version && sha ? short(sha) : "";
   $(`${env}-subject`).textContent = v?.subject || "clone not found on this machine";
-  const rel = env === "prod" && release?.latest_release && release.latest_release.target === sha ? ` · release ${release.latest_release.tag}` : "";
+  const rel = env === "dev" && v?.version?.endsWith("-dev") ? " · next release" : "";
   $(`${env}-meta`).textContent = (v ? `commit ${day(v.committed_at)}${rel}` : "") + (p?.finished_at ? ` · last deployment ${p.status} ${day(p.finished_at)}` : "");
   const pill = $(`${env}-state`);
   const st = running ? "deploying" : p?.status === "failed" ? "last deploy failed" : "up";
