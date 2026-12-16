@@ -197,7 +197,7 @@ The generator's `high_declines` scenario produces about 65% declines, so the sam
 
 ## Publication audit
 
-`audit.batch_publications` (migration 005) has one row per Gold publication: `load_id`, `batch_id`, `reference_date`, `total_volume`, `decline_rate`, `decline_rate_threshold`, `decline_rule_version`, `is_decline_alert`, `alert_status` (`not_needed`, `sent`, or `send_failed`), `dag_id`, `dag_run_id`, `code_revision`, `published_at`. A flagged day must have `sent` or `send_failed`. An email that fails never undoes the publication.
+`audit.batch_publications` (migration 005) has one row per Gold publication: `load_id`, `batch_id`, `reference_date`, `total_volume`, `decline_rate`, `decline_rate_threshold`, `decline_rule_version`, `is_decline_alert`, `alert_status` (`not_needed`, `sent`, `send_failed`, or `suppressed`), `is_backfill` (migration 009), `dag_id`, `dag_run_id`, `code_revision`, `published_at`. A flagged day must have `sent`, `send_failed`, or, only in a backfill, `suppressed`. An email that fails never undoes the publication.
 
 ## Tests
 

@@ -66,9 +66,11 @@ with events as (
         load_id,
         'publication',
         case when is_decline_alert then 'published_with_alert' else 'published' end,
-        case alert_status when 'not_needed' then 'ok' when 'sent' then 'warning' else 'error' end,
+        case alert_status when 'not_needed' then 'ok' when 'sent' then 'warning'
+            when 'suppressed' then 'warning' else 'error' end,
         'decline rate ' || round(decline_rate * 100, 1) || '% vs ' || round(decline_rate_threshold * 100)
-            || '% (' || decline_rule_version || '), alert email ' || alert_status,
+            || '% (' || decline_rule_version || '), alert email ' || alert_status
+            || case when is_backfill then ' (backfill)' else '' end,
         dag_id,
         dag_run_id
     from {{ source('audit', 'batch_publications') }}

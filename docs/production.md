@@ -60,6 +60,10 @@ Steps 2 to 5 are how the 2026 history reached development (runbook steps Q5, Q6,
 
 The load stops at the first error. Running it again continues: applied migrations, days already in Bronze with the same content, recorded decisions, and successful DAG runs are skipped.
 
+## Reprocessing days
+
+`bash /mnt/c/Projetos/Pipeline-prod/ops/reprocess.sh prod 2026-11-27 [2026-11-30]` reruns days already landed in production, in order, one DAG run at a time (`reprocess.py`, run IDs `<batch_id>__backfill-<UTC time>`). Each run reloads the landed file and republishes the day; its decline alert stays on the report and in `audit.batch_publications` as `suppressed` (`is_backfill`), without an email. It writes to `autorizacoes_prod`, so it is run by the owner. `ops/reprocess.sh dev ...` does the same in development.
+
 ## Releases
 
 A release to production is the promotion pull request from `develop` to `main`. Its merge deploys production by itself, migrations included, after a database backup: see [continuous deployment](deployment.md). `prod.sh update` remains for updating by hand; it lists pending migrations and never applies them.
