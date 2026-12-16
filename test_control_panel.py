@@ -6,10 +6,11 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
 
 from fastapi.testclient import TestClient
 
-from control_panel import rules, tableau
+from control_panel import release, rules, tableau
 from control_panel.app import create_app
 from control_panel.batches import BatchSender, render_batch
 from control_panel.config import REPOSITORY, Settings, TargetNotAllowed
@@ -448,3 +449,129 @@ class DiagramLineageTest(unittest.TestCase):
         known = set(models) | seeds | sources
         extra = {name for name, (kind, _) in drawn.items() if kind != "tableau"} - known
         self.assertEqual(extra, set(), "the diagram shows models that no longer exist")
+
+
+class FakeResponse:
+    def __init__(self, body, etag="e1"):
+        self.body = json.dumps(body).encode()
+        self.headers = {"ETag": etag, "X-RateLimit-Remaining": "4999"}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def github_routes(merged=True, promoted=True):
+    """Canned answers for one change that went all the way to a release."""
+    pr = {"number": 66, "title": "Show the version", "html_url": "https://github.test/pull/66",
+          "state": "closed" if merged else "open", "created_at": "2026-12-16T10:00:00Z",
+          "merged_at": "2026-12-16T10:05:00Z" if merged else None, "merge_commit_sha": "m1",
+          "head": {"ref": "claude/version", "sha": "h1"}, "base": {"ref": "develop"},
+          "user": {"login": "dev"}}
+    promotion = {"number": 67, "title": "Promote", "html_url": "https://github.test/pull/67",
+                 "state": "closed", "created_at": "2026-12-16T10:07:00Z",
+                 "merged_at": "2026-12-16T10:09:00Z", "merge_commit_sha": "p1",
+                 "head": {"ref": "develop", "sha": "m1"}, "base": {"ref": "main"},
+                 "user": {"login": "dev"}}
+    older = dict(promotion, number=63, created_at="2026-12-15T10:00:00Z",
+                 merged_at="2026-12-15T10:01:00Z", merge_commit_sha="p0")
+    checks = {"check_runs": [
+        {"name": "Tests on ubuntu-latest", "status": "completed", "conclusion": "success"},
+        {"name": "Deploy development", "status": "in_progress", "conclusion": None},
+    ]}
+    run = {"workflow_runs": [{"id": 9, "html_url": "https://github.test/run/9",
+                              "status": "completed", "conclusion": "success"}]}
+    jobs = {"jobs": [{"name": "Deploy production", "status": "completed", "conclusion": "success",
+                      "steps": [{"name": "Deploy", "status": "completed",
+                                 "conclusion": "success"}]}]}
+    return {
+        "pulls?base=develop": [pr],
+        "pulls?base=main": ([promotion, older] if promoted else [older]),
+        "commits/h1/check-runs": checks, "commits/m1/check-runs": checks,
+        "actions/workflows/deploy.yml/runs": run, "actions/runs/9/jobs": jobs,
+        "releases": [{"tag_name": "prod-2026.12.16-9", "html_url": "https://github.test/r",
+                      "target_commitish": "p1"}],
+        "branches/claude/version": None,
+    }
+
+
+class FakeOpener:
+    def __init__(self, routes):
+        self.routes = routes
+        self.requests = []
+
+    def __call__(self, request, timeout=None):
+        self.requests.append(request)
+        path = request.full_url.split("/repos/owner/repo/", 1)[1]
+        for key, body in self.routes.items():
+            if path.startswith(key):
+                if body is None:
+                    raise HTTPError(request.full_url, 404, "Not found", {}, None)
+                if request.headers.get("If-none-match") == "e1":
+                    raise HTTPError(request.full_url, 304, "Not modified", {}, None)
+                return FakeResponse(body)
+        raise AssertionError(f"unexpected {path}")
+
+
+class ReleaseTest(unittest.TestCase):
+    def github(self, routes=None, token="t"):
+        self.opener = FakeOpener(routes or github_routes())
+        return release.GitHub("owner/repo", token, opener=self.opener, ttl=0)
+
+    def test_follows_a_change_to_its_release(self):
+        flow = release.change_flow(self.github())
+        self.assertEqual(flow["pull"]["number"], 66)
+        self.assertEqual(flow["checks"]["status"], "succeeded")
+        self.assertEqual([r["name"] for r in flow["checks"]["runs"]], ["Tests on ubuntu-latest"])
+        self.assertEqual(flow["promotion"]["number"], 67)  # Not the older #63.
+        self.assertEqual(flow["prod_deploy"]["jobs"][0]["steps"][0]["name"], "Deploy")
+        self.assertEqual(flow["release"]["tag"], "prod-2026.12.16-9")
+        self.assertTrue(flow["branch_deleted"])
+
+    def test_an_open_change_has_no_later_stages(self):
+        flow = release.change_flow(self.github(github_routes(merged=False)))
+        self.assertIsNone(flow["dev_deploy"])
+        self.assertIsNone(flow["promotion"])
+        self.assertIsNone(flow["branch_deleted"])
+
+    def test_etag_answers_reuse_the_cached_body(self):
+        github = self.github()
+        first = github.get("releases")
+        second = github.get("releases")
+        self.assertEqual(first, second)
+        self.assertEqual(self.opener.requests[1].headers.get("If-none-match"), "e1")
+        self.assertEqual(github.rate_remaining, 4999)
+
+    def test_without_a_token_the_view_still_shows_local_versions(self):
+        run = lambda args, **kwargs: subprocess.CompletedProcess(
+            args, 0, "abc\x1fShow the version\x1f2026-12-16T10:00:00-03:00\n", "")
+        view = release.release_view(self.github(token=None), Path("dev"), Path("prod"), run=run)
+        self.assertFalse(view["github"]["connected"])
+        self.assertIn("token", view["github"]["detail"])
+        self.assertEqual(view["versions"]["prod"]["sha"], "abc")
+        self.assertEqual(self.opener.requests, [])
+
+    def test_token_from_file(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "token"
+            path.write_text(" secret\n")
+            self.assertEqual(release.read_token({}, path), "secret")
+            self.assertIsNone(release.read_token({}, Path(folder) / "missing"))
+        self.assertEqual(release.repository_slug("https://github.com/o/r.git"), "o/r")
+
+    def test_endpoints_read_progress_files(self):
+        with TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "deploy-dev.progress.json").write_text(json.dumps({"status": "running"}))
+            app = create_app(settings=make_settings(state), github=self.github(token=None),
+                             state_dir=state, prod_repository=state / "prod")
+            client = TestClient(app)
+            self.assertEqual(client.get("/api/release/local").json(),
+                             {"dev": {"status": "running"}, "prod": None})
+            self.assertFalse(client.get("/api/release").json()["github"]["connected"])
+            self.assertEqual(client.get("/release").status_code, 200)

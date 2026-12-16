@@ -25,6 +25,8 @@ develop → promotion PR to main → CI → owner's OK → merge
 | Restart and health | Restarts the environment's target and waits (up to 5 min) for Airflow's metadatabase and scheduler to be healthy, the ingestion API, and (dev) the control panel; then checks that the DAGs import without errors. |
 | Finish | Unpauses the DAG and records the deployment in `audit.deployments` (migration 007): commit, previous commit, migrations applied, backup file, workflow run, outcome. |
 
+While it runs, `deploy.py` also rewrites `~/.local/state/card-authorization-pipeline/deploy-<environment>.progress.json` after each step and log line. The control panel's [Release page](release-page.md) reads it to show the deployment live; the file is only a view, and a failure to write it never stops a deployment.
+
 ### When it fails
 
 The deployment is recorded as `failed` and an email "Deployment failed" reaches the Mailpit inbox (subject with `· prod` in production). If the code had not changed yet, the DAG is unpaused again. If it had, the DAG stays paused so no batch runs on a half-updated stack: fix the cause (the email and the run log say what) and re-run the workflow from the Actions tab, or push the fix.

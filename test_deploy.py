@@ -1,6 +1,7 @@
 """Deployment steps, with real Git repositories in temporary folders and fake
 Airflow, PostgreSQL, and systemd."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -133,6 +134,34 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(self.store["records"][-1][4], "succeeded")
         self.assertEqual(self.store["records"][-1][2], self.first)
         self.assertEqual(self.notified, [])
+
+    def test_progress_file_follows_the_steps(self):
+        new = commit(self.source, "sql/migrations/002_more.sql", "-- more")
+        progress = deploy.Progress("prod", new, run_url="https://example.test/run/1")
+        self.deployment(new, environment=self.environment("prod", backup=True),
+                        progress=progress).execute()
+        state = json.loads(progress.path.read_text())
+        self.assertEqual(progress.path.name, "deploy-prod.progress.json")
+        self.assertEqual(state["status"], "succeeded")
+        self.assertEqual(state["previous_sha"], self.first)
+        titles = [step["title"] for step in state["steps"]]
+        self.assertTrue(titles[0].startswith("Clone"))
+        self.assertLess(titles.index("Back up autorizacoes_prod"), titles.index("Apply the migrations"))
+        self.assertTrue(titles[-1].startswith("Unpause"))
+        self.assertTrue(all(step["status"] == "succeeded" for step in state["steps"]))
+        self.assertIn("Services healthy.", sum((step["lines"] for step in state["steps"]), []))
+
+    def test_progress_file_marks_the_failed_step(self):
+        new = commit(self.source, "dags/new.py", "x = 1")
+        self.healthy = False
+        progress = deploy.Progress("dev", new)
+        with self.assertRaises(DeployError):
+            self.deployment(new, health_timeout=30, progress=progress).execute()
+        state = json.loads(progress.path.read_text())
+        self.assertEqual(state["status"], "failed")
+        self.assertIn("Not healthy", state["message"])
+        self.assertEqual(state["steps"][-1]["status"], "failed")
+        self.assertTrue(state["steps"][-1]["title"].startswith("Restart"))
 
     def test_production_backs_up_before_applying_a_migration(self):
         new = commit(self.source, "sql/migrations/002_more.sql", "-- more")

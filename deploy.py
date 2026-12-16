@@ -21,6 +21,10 @@ Steps, each logged:
 7. Restart the services, check their health and the DAG imports.
 8. Unpause the DAG and record the deployment in ``audit.deployments``.
 
+While it runs, every step and log line also goes to a small JSON file in the
+state folder (``deploy-<environment>.progress.json``), which the control
+panel's Release page reads to show the deployment live.
+
 With ``--rollback`` (workflow ``rollback.yml``, started by hand) the commit
 must be an earlier one of the clone's own history, and none of the migrations
 already applied may be missing from it: migrations only go forward. The clone
@@ -34,7 +38,7 @@ succeeds, so no batch runs on a half-updated stack.
 from argparse import ArgumentParser
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -104,6 +108,71 @@ class DeployError(RuntimeError):
 
 class Superseded(Exception):
     """A newer commit than this one is already deployed."""
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Progress:
+    """The deployment as it happens, rewritten atomically after each change.
+
+    Read by the control panel (``control_panel/release.py``); never read back
+    here, so a broken file can only blank the page, not the deployment.
+    """
+
+    MAX_LINES = 40
+
+    def __init__(self, environment: str, sha: str, kind: str = "deploy",
+                 run_url: str | None = None, folder: Path | None = None):
+        self.path = (folder or STATE_DIR) / f"deploy-{environment}.progress.json"
+        self.state = {
+            "environment": environment, "sha": sha, "kind": kind, "run_url": run_url,
+            "previous_sha": None, "status": "running", "message": None,
+            "started_at": utc_now(), "finished_at": None, "steps": [],
+        }
+
+    def _current(self) -> dict | None:
+        steps = self.state["steps"]
+        return steps[-1] if steps and steps[-1]["status"] == "running" else None
+
+    def _close(self, status: str) -> None:
+        if (step := self._current()) is not None:
+            step["status"] = status
+            step["finished_at"] = utc_now()
+
+    def step(self, title: str) -> None:
+        self._close("succeeded")
+        self.state["steps"].append({"title": title, "status": "running",
+                                    "started_at": utc_now(), "finished_at": None, "lines": []})
+        self.write()
+
+    def line(self, text: str) -> None:
+        if text.startswith("== "):
+            return  # The step title itself.
+        target = self._current()
+        lines = target["lines"] if target is not None else self.state.setdefault("lines", [])
+        lines.extend(part[:300] for part in text.splitlines() if part.strip())
+        del lines[:-self.MAX_LINES]
+        self.write()
+
+    def note(self, **values) -> None:
+        self.state.update(values)
+        self.write()
+
+    def finish(self, status: str, message: str | None = None) -> None:
+        self._close("failed" if status == "failed" else "succeeded")
+        self.state.update(status=status, message=message, finished_at=utc_now())
+        self.write()
+
+    def write(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
+            os.replace(temporary, self.path)
+        except OSError:
+            pass  # The page is a view; the deployment goes on without it.
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -204,6 +273,7 @@ class Deployment:
     backup_file: str | None = None
     code_changed: bool = False
     paused: bool = False
+    progress: Progress | None = None
 
     # -- helpers -------------------------------------------------------------
     def sh(self, *args: str, cwd: Path | None = None, env: dict | None = None) -> str:
@@ -217,7 +287,14 @@ class Deployment:
         return self.sh("git", "-C", str(self.environment.repo), *args)
 
     def step(self, text: str) -> None:
+        if self.progress is not None:
+            self.progress.step(text)
         self.log(f"== {text}")
+
+    def say(self, text: str) -> None:
+        if self.progress is not None:
+            self.progress.line(text)
+        self.log(text)
 
     # -- steps ---------------------------------------------------------------
     def check_clone(self) -> None:
@@ -246,7 +323,7 @@ class Deployment:
         if not is_ancestor(self.previous, self.sha):
             raise DeployError(f"{self.sha[:12]} does not descend from the deployed "
                               f"{self.previous[:12]}: not a fast-forward.")
-        self.log(f"Deployed now: {self.previous[:12]}; deploying {self.sha[:12]}.")
+        self.say(f"Deployed now: {self.previous[:12]}; deploying {self.sha[:12]}.")
 
     def check_rollback(self) -> None:
         """An older commit of the clone's own history, with no migration it lacks."""
@@ -267,7 +344,7 @@ class Deployment:
                 f"{self.sha[:12]} predates migrations already applied to "
                 f"{self.environment.database}: {', '.join(newer)}. Migrations only go forward; "
                 "revert the change in a new pull request instead (docs/rollback.md).")
-        self.log(f"Deployed now: {self.previous[:12]}; rolling back to {self.sha[:12]}.")
+        self.say(f"Deployed now: {self.previous[:12]}; rolling back to {self.sha[:12]}.")
 
     def quiesce(self) -> None:
         self.step(f"Pause {DAG_ID} and wait for running tasks")
@@ -278,7 +355,7 @@ class Deployment:
             if self.clock() - started > self.quiet_timeout:
                 raise DeployError(f"Runs still busy after {self.quiet_timeout:.0f}s: {', '.join(busy)}. "
                                   "Nothing changed; run the deployment again later.")
-            self.log(f"Waiting for {len(busy)} run(s): {', '.join(busy)}")
+            self.say(f"Waiting for {len(busy)} run(s): {', '.join(busy)}")
             self.sleep(30)
 
     def update_code(self) -> list[str]:
@@ -292,7 +369,7 @@ class Deployment:
             self.git("merge", "--quiet", "--ff-only", self.sha)
             self.git("update-ref", f"refs/remotes/origin/{self.environment.branch}", self.sha)
         self.code_changed = self.previous != self.sha
-        self.log(f"{len(changed)} file(s) changed.")
+        self.say(f"{len(changed)} file(s) changed.")
         return changed
 
     def reinstall(self, plan: dict[str, bool], env: dict[str, str]) -> None:
@@ -324,14 +401,16 @@ class Deployment:
             applied = {row[0] for row in conn.execute("SELECT version FROM public.schema_migrations")}
         pending = [name for name in migrations_in(self.environment.repo) if name not in applied]
         if not pending:
-            self.log("None pending.")
+            self.say("None pending.")
             return
-        self.log(f"Pending: {', '.join(pending)}")
+        self.say(f"Pending: {', '.join(pending)}")
         if self.environment.backup_before_migrations:
+            self.step(f"Back up {self.environment.database}")
             self.backup_file = str(self.backup(env))
+            self.step("Apply the migrations")
         url = f"postgresql://{env.get('AUTH_DB_USER', 'postgres')}@{env.get('AUTH_DB_HOST', '127.0.0.1')}:" \
               f"{env.get('AUTH_DB_PORT', '5432')}/{self.environment.database}"
-        self.log(self.sh(sys.executable, str(self.environment.repo / "migrate.py"),
+        self.say(self.sh(sys.executable, str(self.environment.repo / "migrate.py"),
                          "--database-url", url, "--expect-database", self.environment.database, env=env))
         self.applied = pending
 
@@ -348,7 +427,7 @@ class Deployment:
                               + (result.stderr or b"").decode(errors="replace")[-800:])
         for old in sorted(BACKUP_DIR.glob(f"{self.environment.database}-*.dump"))[:-KEEP_BACKUPS]:
             old.unlink()
-        self.log(f"Backup: {path} ({path.stat().st_size // 1024} KB)")
+        self.say(f"Backup: {path} ({path.stat().st_size // 1024} KB)")
         return path
 
     def rebuild(self, plan: dict[str, bool], env: dict[str, str]) -> None:
@@ -366,7 +445,7 @@ class Deployment:
                         env=env | {"AUTH_DB_NAME": self.environment.database})
             except DeployError as error:
                 # Usually the workbook is open in Tableau; the next batch run rebuilds it.
-                self.log(f"WARNING: extract not rebuilt ({error}). The previous one stays.")
+                self.say(f"WARNING: extract not rebuilt ({error}). The previous one stays.")
 
     def restart_and_check(self, env: dict[str, str]) -> None:
         self.step(f"Restart {self.environment.target}")
@@ -381,20 +460,20 @@ class Deployment:
                 raise DeployError(f"Not healthy after {self.health_timeout:.0f}s: {', '.join(pending)}. "
                                   f"See: journalctl --user -u {self.environment.target} -n 80")
             self.sleep(10)
-        self.log("Services healthy.")
+        self.say("Services healthy.")
         errors = self.sh(str(HOME / ".venvs" / "airflow" / "bin" / "airflow"), "dags",
                          "list-import-errors", "-o", "json", env=env)
         found = import_errors(errors)
         if found:
             raise DeployError(f"DAG import errors: {str(found)[:1500]}")
-        self.log("DAGs import without errors.")
+        self.say("DAGs import without errors.")
 
     def record(self, status: str, message: str | None = None) -> None:
         try:
             with self.connect() as conn:
                 exists = conn.execute("SELECT to_regclass('audit.deployments')").fetchone()[0]
                 if not exists:
-                    self.log("audit.deployments does not exist yet; result only in the workflow log.")
+                    self.say("audit.deployments does not exist yet; result only in the workflow log.")
                     return
                 has_kind = conn.execute(
                     "SELECT 1 FROM information_schema.columns WHERE table_schema = 'audit' "
@@ -415,7 +494,7 @@ class Deployment:
                     + ((kind,) if has_kind else ()),
                 )
         except Exception as error:  # Recording must never hide the deployment's own outcome.
-            self.log(f"Could not record the deployment: {error}")
+            self.say(f"Could not record the deployment: {error}")
 
     # -- whole run -----------------------------------------------------------
     def execute(self) -> None:
@@ -423,6 +502,8 @@ class Deployment:
         with self.lock():
             try:
                 self.check_clone()
+                if self.progress is not None:
+                    self.progress.note(previous_sha=self.previous)
                 self.quiesce()
                 changed = self.update_code()
                 plan = plan_reinstall(changed)
@@ -430,12 +511,15 @@ class Deployment:
                 self.migrate(env)
                 self.rebuild(plan, env)
                 self.restart_and_check(env)
+                self.step(f"Unpause {DAG_ID}")
                 self.airflow.set_paused(False)
                 self.paused = False
             except Superseded as skipped:
                 # A queued job of an older merge, after a newer one already
                 # reached the clone: deploying it would roll the code back.
-                self.log(str(skipped))
+                self.say(str(skipped))
+                if self.progress is not None:
+                    self.progress.finish("skipped", str(skipped))
                 return
             except Exception as error:
                 message = str(error)
@@ -445,20 +529,24 @@ class Deployment:
                 elif self.paused:
                     message += (f" The DAG {DAG_ID} stays paused until a deployment succeeds "
                                 "(fix the cause and re-run the workflow).")
-                self.log(f"FAILED: {message}")
+                self.say(f"FAILED: {message}")
                 self.record("failed", message)
+                if self.progress is not None:
+                    self.progress.finish("failed", message)
                 if self.notify:
                     self.notify(self.environment, self.sha, message, self.run_url)
                 raise
         self.record("succeeded")
-        self.log(f"Deployed {self.sha[:12]} to {self.environment.name}.")
+        self.say(f"Deployed {self.sha[:12]} to {self.environment.name}.")
+        if self.progress is not None:
+            self.progress.finish("succeeded")
 
     def _unpause_quietly(self) -> None:
         try:
             self.airflow.set_paused(False)
             self.paused = False
         except Exception as error:
-            self.log(f"Could not unpause {DAG_ID}: {error}")
+            self.say(f"Could not unpause {DAG_ID}: {error}")
 
     @contextmanager
     def lock(self):
@@ -587,9 +675,11 @@ def main(argv=None) -> int:
             user=values.get("AUTH_DB_USER", "postgres"), dbname=environment.database,
             autocommit=True, connect_timeout=10)
 
+    progress = Progress(environment.name, args.sha, "rollback" if args.rollback else "deploy",
+                        args.run_url)
     deployment = Deployment(
         environment=environment, sha=args.sha, source=args.source.resolve(), run_url=args.run_url,
-        rollback=args.rollback,
+        rollback=args.rollback, progress=progress,
         airflow=Airflow.from_env(values), connect=connect, probe=http_ok, notify=email_failure,
         log=lambda line: print(line, flush=True),
     )
