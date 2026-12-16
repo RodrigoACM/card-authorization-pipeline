@@ -108,6 +108,10 @@
   .node .detail code { font-size: 11px; }
   .node a.open { font-size: 11px; margin-top: 6px; font-weight: 600; }
   .node a.open.opening { color: var(--orange); pointer-events: none; }
+  .node button.copy { font: inherit; font-size: 11px; font-weight: 700; margin-top: 6px; padding: 3px 10px; border-radius: 8px; cursor: pointer;
+                      color: var(--orange); border: 1px solid rgba(255,138,31,.5); background: rgba(255,138,31,.08); }
+  .node button.copy:hover { box-shadow: 0 0 14px -4px var(--orange-glow); }
+  .node button.copy.done { color: var(--good); border-color: rgba(47,210,122,.5); background: rgba(47,210,122,.08); }
   .gate { font-size: 10px; font-weight: 700; letter-spacing: 1px; color: var(--orange); text-transform: uppercase; margin-top: 6px; }
 
   .headline { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 0 0 16px; }
@@ -293,7 +297,7 @@ function stages(flow) {
   list.push({ key: "cleanup", icon: "broom", title: "Delete the branch", optional: true,
     state: flow.branch_deleted ? "succeeded" : pr.merged_at ? "waiting" : "waiting",
     detail: flow.branch_deleted ? `<code>${esc(pr.head)}</code> deleted` : pr.merged_at ? "branch still on GitHub" : "after the merge",
-    url: null, say: flow.branch_deleted ? `Branch ${pr.head} deleted` : null });
+    url: null, copy: pr.merged_at && !flow.branch_deleted ? `git push origin --delete ${pr.head}` : null, say: flow.branch_deleted ? `Branch ${pr.head} deleted` : null });
   return list;
 }
 
@@ -307,7 +311,12 @@ function stepDetail(d, run, database) {
   return database;
 }
 
+let loadingPick = null;
 function renderFlow() {
+  if (loadingPick !== null) {
+    $("headline").innerHTML = `<span class="empty">Loading ${loadingPick ? `#${esc(loadingPick)}` : "the latest pull request"} from GitHub…</span>`;
+    $("flow").innerHTML = ""; $("checks").innerHTML = ""; renderFlow.last = renderFlow.checks = null; return;
+  }
   const flow = release?.flow;
   if (!flow) {
     $("headline").innerHTML = `<span class="empty">${release?.github?.connected === false ? "GitHub is not connected: only the local deployments show." : "No pull request into develop yet."}</span>`;
@@ -325,6 +334,7 @@ function renderFlow() {
       <div class="state">${STATE_TEXT[s.state] || s.state}</div>
       <div class="detail">${s.detail || ""}</div>
       ${s.gate ? '<div class="gate">gate · owner merges</div>' : ""}
+      ${s.copy ? `<button type="button" class="copy" data-copy="${esc(s.copy)}" title="${esc(s.copy)}">copy delete command</button>` : ""}
       ${s.url ? `<a class="open" href="${esc(s.url)}" target="_blank" rel="noopener">open on GitHub ↗</a>` : ""}
     </div>`;
   }).join("");
@@ -343,7 +353,7 @@ function renderFlow() {
   const prodBusy = list.find((s) => s.key === "deploy-prod").state === "running";
   if (!userPickedEnv && prodBusy) setEnv("prod");
   $("flow-note").textContent = flow.branch_deleted === false && pr.merged_at
-    ? "Branches are deleted by hand after the merge (git push origin --delete …); this stage turns blue when it is gone." : "";
+    ? "Branches are deleted by hand after the merge: copy the command and run it in Ubuntu; this stage turns blue when the branch is gone." : "";
 }
 function checksList(runs, label) {
   if (!runs.length) return "";
@@ -355,6 +365,13 @@ function checksList(runs, label) {
 document.addEventListener("click", (event) => {
   const link = event.target.closest("a.open");
   if (link) { link.classList.add("opening"); link.textContent = "opening GitHub…"; setTimeout(() => { link.classList.remove("opening"); link.textContent = "open on GitHub ↗"; }, 2200); }
+  const copy = event.target.closest("button.copy");
+  if (copy) {
+    navigator.clipboard.writeText(copy.dataset.copy).then(
+      () => { copy.textContent = "copied: paste in Ubuntu"; copy.classList.add("done"); },
+      () => { copy.textContent = copy.dataset.copy; });
+    setTimeout(() => { copy.textContent = "copy delete command"; copy.classList.remove("done"); }, 4000);
+  }
   const tab = event.target.closest(".tabs button");
   if (tab) { userPickedEnv = true; setEnv(tab.dataset.env); }
 });
@@ -362,7 +379,7 @@ function setEnv(env) { chosenEnv = env; document.querySelectorAll(".tabs button"
 
 function renderSteps() {
   const p = local[chosenEnv];
-  if (!p) { $("steps").innerHTML = `<p class="empty">No ${chosenEnv === "dev" ? "development" : "production"} deployment recorded on this machine yet. The next merge into ${chosenEnv === "dev" ? "develop" : "main"} shows here, step by step.</p>`; return; }
+  if (!p) { showSteps(`<p class="empty">No ${chosenEnv === "dev" ? "development" : "production"} deployment recorded on this machine yet. The next merge into ${chosenEnv === "dev" ? "develop" : "main"} shows here, step by step.</p>`); return; }
   const steps = p.steps || [];
   const head = `<p class="note" style="margin:0 0 8px">${p.kind === "rollback" ? "Rollback" : "Deploying"} <code>${short(p.previous_sha)}</code> → <code>${short(p.sha)}</code> · started ${clock(p.started_at)}${p.run_url ? ` · <a href="${esc(p.run_url)}" target="_blank" rel="noopener">Actions run ↗</a>` : ""}</p>`;
   const items = steps.map((s) => `<li class="${s.status}"><span class="mark"></span><span class="t">${esc(s.title)}</span><span class="dur">${s.finished_at ? seconds(s.started_at, s.finished_at) : `<span class="tick" data-from="${esc(s.started_at)}"></span>`}</span>
@@ -371,9 +388,11 @@ function renderSteps() {
     : p.status === "succeeded" ? `<div class="result succeeded">Deployed <code>${short(p.sha)}</code> in ${seconds(p.started_at, p.finished_at)}, finished ${clock(p.finished_at)}.</div>`
     : p.status === "skipped" ? `<div class="result">${esc(p.message || "Skipped.")}</div>`
     : `<div class="result failed">${esc(p.message || "Failed.")}</div>`;
-  const html = head + `<ul class="steps">${items}</ul>` + result;
-  if (html !== renderSteps.last) { $("steps").innerHTML = html; renderSteps.last = html; tick(); }
+  showSteps(head + `<ul class="steps">${items}</ul>` + result);
   firstSteps = false;
+}
+function showSteps(html) {
+  if (html !== showSteps.last) { $("steps").innerHTML = html; showSteps.last = html; tick(); }
 }
 const shownLines = new Set();
 let firstSteps = true;
@@ -434,10 +453,14 @@ async function pollLocal() {
   catch (e) { /* the panel restarts during a development deployment; try again */ }
   setTimeout(pollLocal, 1500);
 }
+let pollSeq = 0, followed = null;
 async function pollRelease() {
-  const pick = $("pick").value;
+  const pick = $("pick").value, seq = ++pollSeq;
+  clearTimeout(pollRelease.timer);
   try {
-    release = await api("/api/release" + (pick ? `?pr=${pick}` : ""));
+    const answer = await api("/api/release" + (pick ? `?pr=${pick}` : ""));
+    if (seq !== pollSeq) return;   // A newer request (another pick) is under way.
+    release = answer; loadingPick = null;
     const g = release.github;
     $("github-pill").className = "pill " + (g.connected ? "good" : "bad");
     $("github-pill").textContent = g.connected ? `GitHub · ${release.repo}` : "GitHub not connected";
@@ -445,9 +468,10 @@ async function pollRelease() {
     fillPicker(release.pulls);
     renderFlow(); renderEnv("dev"); renderEnv("prod");
     $("checked").textContent = `checked ${clock(new Date().toISOString())}`;
-    if (firstPaint) { firstPaint = false; addFeed(release.flow ? `Following #${release.flow.pull.number}: ${release.flow.pull.title}` : "Watching for the next change", "ok", false); }
-  } catch (e) { $("checked").textContent = "panel unreachable, retrying"; }
-  clearTimeout(pollRelease.timer);
+    const now = release.flow ? release.flow.pull.number : 0;
+    if (now !== followed) { followed = now; addFeed(release.flow ? `Following #${now}: ${release.flow.pull.title}` : "Watching for the next change", "ok", false); }
+    firstPaint = false;
+  } catch (e) { if (seq !== pollSeq) return; $("checked").textContent = "panel unreachable, retrying"; }
   pollRelease.timer = setTimeout(pollRelease, busy() ? 3000 : 8000);
 }
 function fillPicker(pulls) {
@@ -456,7 +480,7 @@ function fillPicker(pulls) {
     `<option value="${p.number}">#${p.number} · ${esc(p.title)}${p.merged_at ? "" : p.state === "open" ? " (open)" : " (closed)"}</option>`).join("");
   if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; sel.value = keep; }
 }
-$("pick").addEventListener("change", () => { seen.clear(); firstPaint = true; clearTimeout(pollRelease.timer); pollRelease(); });
+$("pick").addEventListener("change", () => { seen.clear(); firstPaint = true; loadingPick = $("pick").value; renderFlow(); pollRelease(); });
 
 // Running clocks tick in place, so the lists are rewritten only when a step changes.
 function tick() { document.querySelectorAll(".tick").forEach((el) => { el.textContent = seconds(el.dataset.from); }); }

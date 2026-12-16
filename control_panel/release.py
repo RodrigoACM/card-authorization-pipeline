@@ -234,7 +234,8 @@ def latest_release(github: GitHub) -> dict | None:
     releases = github.get("releases", per_page=10) or []
     if not releases:
         return None
-    release = releases[0]
+    # The list is not reliably newest first; pick by creation time.
+    release = max(releases, key=lambda item: item.get("created_at") or "")
     return {"tag": release["tag_name"], "url": release["html_url"],
             "target": release.get("target_commitish"), "published_at": release.get("published_at")}
 
