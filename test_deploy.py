@@ -9,7 +9,9 @@ import unittest
 from unittest import mock
 
 import deploy
-from deploy import DeployError, Deployment, Environment, pg_dump_command, plan_reinstall
+from deploy import (
+    DeployError, Deployment, Environment, import_errors, pg_dump_command, plan_reinstall,
+)
 
 
 def git(repo: Path, *args: str) -> str:
@@ -179,6 +181,32 @@ class DeploymentTest(unittest.TestCase):
         new = commit(self.source, "dags/new.py", "x = 1")
         with self.assertRaisesRegex(DeployError, "not a fast-forward"):
             self.deployment(new).execute()
+
+    def test_an_older_commit_than_the_deployed_one_is_skipped(self):
+        older = commit(self.source, "dags/new.py", "x = 1")
+        newer = commit(self.source, "dags/new.py", "x = 2")
+        self.deployment(newer).execute()
+        subprocess.run(["git", "-C", str(self.source), "reset", "-q", "--hard", older], check=True)
+        self.commands.clear()
+        airflow = FakeAirflow()
+        self.deployment(older, airflow).execute()
+        self.assertEqual(self.commands, [])  # Nothing restarted or migrated.
+        self.assertEqual(airflow.paused_calls, [])
+        self.assertEqual(self.notified, [])
+        head = subprocess.run(["git", "-C", str(self.target), "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+        self.assertEqual(head, newer)
+
+
+class ImportErrorsTest(unittest.TestCase):
+    def test_airflow_warnings_before_the_json_are_ignored(self):
+        output = ("2026-12-16T00:20:55Z [warning  ] FileType is deprecated. [py.warnings]\n"
+                  "You might need to install the graphviz package.\n[]")
+        self.assertEqual(import_errors(output), [])
+        self.assertEqual(import_errors("No data found"), [])
+        self.assertEqual(import_errors('[warning] x\n[\n  {"filename": "a.py", "error": "boom"}\n]'),
+                         [{"filename": "a.py", "error": "boom"}])
+        self.assertEqual(import_errors("Traceback: something broke"), ["Traceback: something broke"])
 
 
 class PlanTest(unittest.TestCase):

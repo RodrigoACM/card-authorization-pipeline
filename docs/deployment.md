@@ -16,7 +16,7 @@ develop → promotion PR to main → CI → owner's OK → merge
 | Step | Detail |
 |---|---|
 | Lock | One deployment per environment: a file lock, plus the workflow's `concurrency` group (a newer push waits, never cancels). |
-| Check the clone | It must be on its branch (`develop` / `main`), without changes to tracked files, and able to fast-forward to the commit. Otherwise nothing changes. |
+| Check the clone | It must be on its branch (`develop` / `main`), without changes to tracked files, and able to fast-forward to the commit. Otherwise nothing changes. A queued job for a commit older than the one already in the clone (after a manual `git pull`, or two quick merges) ends successfully without touching anything. |
 | Quiesce | Pauses `authorization_batch_bronze` and waits (up to 30 min) until no task is running. A run waiting for a low-volume review may stay deferred: the triggerer resumes it after the restart. Batches that land meanwhile queue and run after the unpause. |
 | Update the code | Fetches the commit from the runner's own checkout (no credentials needed in the clone) and fast-forwards. |
 | Dependencies and units | Only when their files changed: `requirements*.txt`, `ops/systemd*`, `ops/install.sh`, `ops/prod.sh`. Development reruns `ops/install.sh --no-start`; production updates its environments and `ops/prod.sh units`. |
