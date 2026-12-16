@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Card Authorization Pipeline · Trace a batch</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+  /* Same palette as the panel: blue carries data and health, orange actions and alerts. */
+  :root {
+    color-scheme: dark;
+    --bg: #070b14; --panel: #0f1626; --panel-2: #131c30; --line: #1f2a42; --line-2: #2a3856;
+    --ink: #e8eefc; --muted: #8a97b4; --faint: #5d6a88;
+    --blue: #2ea8ff; --blue-deep: #1b6dff; --blue-glow: rgba(46, 168, 255, .45);
+    --orange: #ff8a1f; --orange-deep: #ff5a1f; --orange-glow: rgba(255, 138, 31, .45);
+    --bad: #ff4d5e; --good: #2fd27a; --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--ink);
+    font: 14px/1.45 "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background:
+      radial-gradient(900px 600px at -10% -10%, rgba(27, 109, 255, .22), transparent 60%),
+      radial-gradient(900px 600px at 110% 0%, rgba(255, 90, 31, .18), transparent 60%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+  a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
+  code, pre { font: 12px ui-monospace, Consolas, monospace; color: #b9c6e4; }
+  header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding: 26px 32px 6px; }
+  .brand { display: flex; gap: 14px; align-items: center; }
+  .logo { width: 44px; height: 44px; border-radius: 12px; position: relative; overflow: hidden;
+          background: linear-gradient(135deg, var(--blue-deep) 0 50%, var(--orange-deep) 50% 100%);
+          box-shadow: -6px 0 22px var(--blue-glow), 6px 0 22px var(--orange-glow); }
+  .logo::after { content: ""; position: absolute; inset: 9px; border-radius: 6px; background: var(--bg); box-shadow: inset 0 0 0 2px rgba(255,255,255,.85); }
+  h1 { margin: 0; font-size: 21px; } h1 .b { color: var(--blue); text-shadow: 0 0 18px var(--blue-glow); }
+  h1 .o { color: var(--orange); text-shadow: 0 0 18px var(--orange-glow); }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .header-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+          border: 1px solid var(--line-2); color: var(--muted); background: rgba(255,255,255,.02); white-space: nowrap; }
+  .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .pill.blue { color: var(--blue); border-color: rgba(46,168,255,.45); background: rgba(46,168,255,.08); }
+  .pill.orange { color: var(--orange); border-color: rgba(255,138,31,.5); background: rgba(255,138,31,.08); }
+  .pill.good { color: var(--good); border-color: rgba(47,210,122,.45); background: rgba(47,210,122,.08); }
+  .pill.bad { color: var(--bad); border-color: rgba(255,77,94,.5); background: rgba(255,77,94,.08); }
+  .pill.plain::before { display: none; }
+  a.pill:hover { text-decoration: none; border-color: var(--blue); }
+
+  main { display: grid; gap: 18px; padding: 18px 32px 40px; grid-template-columns: repeat(12, 1fr); }
+  .card { background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--line); border-radius: var(--radius);
+          padding: 18px 20px; min-width: 0; }
+  .span-5 { grid-column: span 5; } .span-7 { grid-column: span 7; } .span-12 { grid-column: span 12; }
+  @media (max-width: 1200px) { .span-5, .span-7 { grid-column: span 12; } }
+  h2 { margin: 0 0 14px; font-size: 12px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; color: var(--muted);
+       display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .note { color: var(--muted); font-size: 12px; margin: 12px 0 0; }
+  button { font: inherit; font-size: 13px; font-weight: 600; padding: 6px 13px; border-radius: 9px; cursor: pointer;
+           border: 1px solid var(--line-2); background: rgba(255,255,255,.03); color: var(--ink); }
+  button:hover { border-color: var(--blue); } button:disabled { opacity: .45; cursor: default; }
+  button.on { color: var(--blue); border-color: var(--blue); background: rgba(46,168,255,.1); }
+  select, input { font: inherit; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line-2); background: #0a1120; color: var(--ink); }
+  .picker { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .picker .summary { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+
+  /* journey: one box per layer, arrows between, the check on the arrow */
+  .journey { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding-bottom: 4px; }
+  .stage { flex: 1 1 0; min-width: 160px; border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px; background: #0b1222; }
+  .stage.ok { border-color: rgba(46,168,255,.45); box-shadow: 0 0 18px -6px var(--blue-glow); }
+  .stage.bad { border-color: rgba(255,77,94,.6); box-shadow: 0 0 18px -6px rgba(255,77,94,.6); }
+  .stage.off { opacity: .45; }
+  .stage .name { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
+  .stage .big { font-size: 22px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  .stage .small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .stage .diff { color: var(--bad); font-size: 12px; margin-top: 6px; }
+  .arrow { flex: none; width: 46px; display: grid; place-items: center; color: var(--faint); font-size: 12px; position: relative; }
+  .arrow::before { content: ""; position: absolute; left: 6px; right: 10px; top: 50%; height: 2px; background: var(--line-2); }
+  .arrow::after { content: ""; position: absolute; right: 6px; top: calc(50% - 5px); border: 5px solid transparent; border-left-color: var(--line-2); }
+  .arrow.ok::before { background: var(--blue); } .arrow.ok::after { border-left-color: var(--blue); }
+  .arrow.bad::before { background: var(--bad); } .arrow.bad::after { border-left-color: var(--bad); }
+  .arrow span { position: relative; background: var(--panel); padding: 0 3px; font-weight: 700; }
+  .arrow.ok span { color: var(--blue); } .arrow.bad span { color: var(--bad); }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--faint); font-weight: 700; font-size: 11px; letter-spacing: .8px; text-transform: uppercase; white-space: nowrap; }
+  td.num, th.num { text-align: right; } td.when { white-space: nowrap; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+  .scroll { overflow: auto; max-height: 520px; border: 1px solid var(--line); border-radius: 10px; }
+  .scroll table { font-size: 12px; }
+  .scroll th { position: sticky; top: 0; background: #0d1527; cursor: pointer; }
+  .scroll th:hover, .scroll th.sel { color: var(--blue); }
+  .scroll th small { display: block; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--faint); }
+  .scroll td { white-space: nowrap; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pager { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+
+  .chain { list-style: none; margin: 0; padding: 0; }
+  .chain li { position: relative; padding: 0 0 14px 22px; }
+  .chain li::before { content: ""; position: absolute; left: 6px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 10px var(--blue-glow); }
+  .chain li::after { content: ""; position: absolute; left: 10px; top: 18px; bottom: 0; width: 1px; background: var(--line-2); }
+  .chain li:last-child::after { display: none; }
+  .chain li.computed::before { background: var(--orange); box-shadow: 0 0 10px var(--orange-glow); }
+  .chain .from { color: var(--muted); font-size: 12px; }
+  .chain pre { margin: 6px 0 0; padding: 8px 10px; background: #0a1120; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; }
+  .empty { color: var(--faint); font-size: 13px; }
+  .err { color: var(--bad); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo" aria-hidden="true"></div>
+    <div>
+      <h1><span class="b">Trace</span> <span class="o">a batch</span></h1>
+      <p>One day from its manifest to Gold: totals per layer, decisions, rows, dbt tests, and column lineage · read only</p>
+    </div>
+  </div>
+  <div class="header-pills">
+    <a class="pill blue plain" href="/">Control panel</a>
+    <a class="pill orange plain" href="/diagram">How it works</a>
+    <span class="pill plain">autorizacoes_dev · read only</span>
+  </div>
+</header>
+
+<main>
+  <section class="card span-12">
+    <div class="picker">
+      <label for="batch">Batch</label>
+      <select id="batch"></select>
+      <input type="date" id="day" aria-label="or pick a date">
+      <button id="go">Trace</button>
+      <div class="summary" id="summary"></div>
+    </div>
+  </section>
+
+  <section class="card span-12">
+    <h2>Journey of the latest load <span id="journey-note" class="note" style="margin:0"></span></h2>
+    <div class="journey" id="journey"><span class="empty">Pick a batch.</span></div>
+    <p class="note">Rows, authorizations, and requested amount in each layer, computed now and compared with the layer before it (<a href="https://github.com/RodrigoACM/card-authorization-pipeline/blob/main/docs/reconciliation.md" target="_blank" rel="noopener">reconciliation</a>). The DAG records the same checks at each run in <code>audit.batch_reconciliation</code>.</p>
+  </section>
+
+  <section class="card span-7">
+    <h2>Timeline</h2>
+    <table><thead><tr><th>When (local)</th><th>Step</th><th>Outcome</th><th>Detail</th></tr></thead><tbody id="events"></tbody></table>
+  </section>
+
+  <section class="card span-5">
+    <h2>Loads</h2>
+    <table><thead><tr><th>Load</th><th>Status</th><th class="num">Rows</th><th class="num">Authorizations</th></tr></thead><tbody id="loads"></tbody></table>
+    <p class="note">A new load of the same day replaces the earlier one in Bronze; the journey above follows the latest.</p>
+  </section>
+
+  <section class="card span-12">
+    <h2>Rows <span class="tabs" id="tabs"></span></h2>
+    <div class="scroll" id="rows"><p class="empty" style="padding:12px">Pick a batch.</p></div>
+    <div class="pager" style="margin-top:10px">
+      <button id="prev">Previous</button><button id="next">Next</button><span id="page-info"></span>
+      <span style="margin-left:auto">Click a column to trace where it comes from.</span>
+    </div>
+  </section>
+
+  <section class="card span-5">
+    <h2>Column lineage <span id="lineage-title" class="pill plain" hidden></span></h2>
+    <div id="lineage"><p class="empty">Click a column in the rows above.</p></div>
+    <p class="note">Followed up the dbt graph (<code>manifest.json</code>) by column name. <span style="color:var(--orange)">●</span> marks the model that computes the column, with its SQL.</p>
+  </section>
+
+  <section class="card span-7">
+    <h2>dbt tests · latest run <span id="tests-meta" class="note" style="margin:0"></span></h2>
+    <div class="picker" style="margin-bottom:10px"><input id="test-filter" placeholder="Filter by model or test" size="28"><div class="summary" id="test-counts"></div></div>
+    <div class="scroll" style="max-height:380px">
+      <table><thead><tr><th>Status</th><th>Model</th><th>Test</th><th class="num">Failures</th></tr></thead><tbody id="tests"></tbody></table>
+    </div>
+    <p class="note">From <code>dbt/target/run_results.json</code>: each dbt invocation (Silver build, Gold publication) replaces it.</p>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtInt = (n) => n == null ? "–" : Number(n).toLocaleString("en-US");
+const fmtBRL = (cents) => cents == null ? "" : "R$ " + (Number(cents) / 100).toLocaleString("en-US", { maximumFractionDigits: 0 });
+const fmtWhen = (v) => v ? new Date(String(v).replace(" ", "T")).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "medium" }) : "–";
+async function api(path) {
+  const response = await fetch(path);
+  const text = await response.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  if (!response.ok) throw new Error((data && data.detail) || text || response.statusText);
+  return data;
+}
+
+const STAGES = [
+  ["manifest", "Manifest", "declared in the file"],
+  ["bronze", "Bronze", "loaded records"],
+  ["silver_and_quarantine", "Silver + quarantine", "every Bronze record lands in one"],
+  ["gold", "Gold", "fct_authorizations (published)"],
+  ["gold_daily", "Gold · day", "fct_daily_authorizations"],
+];
+const LAYER_TABS = [["bronze", "Bronze"], ["silver", "Silver"], ["quarantine", "Quarantine"], ["gold", "Gold"]];
+const OUTCOME_CLASS = { loaded: "blue", accepted: "blue", published: "blue", matched: "blue", approved: "blue",
+  published_with_alert: "orange", pending_review: "orange", running: "orange",
+  rejected: "bad", failed: "bad", mismatch: "bad" };
+let state = { batch: null, layer: "silver", page: 0, total: 0, column: null };
+
+function renderJourney(trace) {
+  const byStage = Object.fromEntries((trace.layers || []).map((l) => [l.stage, l]));
+  if (byStage.error) { $("journey").innerHTML = `<span class="err">${esc(byStage.error.difference)}</span>`; return; }
+  const parts = [];
+  STAGES.forEach(([key, label, hint], i) => {
+    const l = byStage[key];
+    if (i > 0) {
+      const cls = !l ? "" : l.matches ? "ok" : "bad";
+      parts.push(`<div class="arrow ${cls}" title="${esc(l ? (l.difference || "matches " + l.compared_with) : "not published")}"><span>${!l ? "" : l.matches ? "=" : "≠"}</span></div>`);
+    }
+    if (!l) { parts.push(`<div class="stage off"><div class="name">${esc(label)}</div><div class="big">–</div><div class="small">not published</div></div>`); return; }
+    parts.push(`<div class="stage ${l.matches ? "ok" : "bad"}">
+      <div class="name">${esc(label)}</div>
+      <div class="big">${fmtInt(l.authorization_count)}</div>
+      <div class="small">authorizations${l.row_count != null ? ` · ${fmtInt(l.row_count)} rows` : ""}</div>
+      <div class="small">${esc(fmtBRL(l.amount_cents)) || esc(hint)}</div>
+      ${l.difference ? `<div class="diff">${esc(l.difference)}</div>` : ""}
+    </div>`);
+  });
+  $("journey").innerHTML = parts.join("");
+  const quarantined = trace.events.filter((e) => e.kind === "quality").slice(-1)[0];
+  $("journey-note").textContent = trace.latest_load_id ? `load ${trace.latest_load_id}` : "no loaded file";
+  if (quarantined && quarantined.outcome === "rejected") $("journey-note").textContent += " · rejected: all records in quarantine";
+}
+
+function renderTimeline(trace) {
+  $("events").innerHTML = trace.events.length ? trace.events.map((e) => `<tr>
+    <td class="when">${esc(fmtWhen(e.at))}</td><td>${esc(e.kind)}</td>
+    <td><span class="pill ${OUTCOME_CLASS[e.outcome] || "plain"}">${esc(e.outcome.replaceAll("_", " "))}</span></td>
+    <td>${esc(e.detail)}</td></tr>`).join("") : `<tr><td colspan="4" class="empty">No events.</td></tr>`;
+  $("loads").innerHTML = trace.loads.map((l) => `<tr>
+    <td>${esc(l.load_id)}${l.load_id === trace.latest_load_id ? ` <span class="pill blue plain">latest</span>` : ""}</td>
+    <td><span class="pill ${OUTCOME_CLASS[l.status] || "plain"}" title="${esc(l.error_message || "")}">${esc(l.status)}</span></td>
+    <td class="num">${fmtInt(l.loaded_row_count)}</td><td class="num">${fmtInt(l.loaded_authorization_count)}</td></tr>`).join("");
+  const last = trace.events.filter((e) => ["quality", "review", "publication"].includes(e.kind)).slice(-1)[0];
+  const status = last ? last.outcome : trace.loads.slice(-1)[0].status;
+  const mismatch = (trace.layers || []).some((l) => l.matches === false);
+  $("summary").innerHTML = `<span class="pill ${OUTCOME_CLASS[status] || "plain"}">${esc(status.replaceAll("_", " "))}</span>`
+    + `<span class="pill ${mismatch ? "bad" : "blue"}">${mismatch ? "not reconciled" : "reconciled"}</span>`
+    + `<span class="pill plain">${trace.loads.length} load${trace.loads.length > 1 ? "s" : ""}</span>`;
+}
+
+async function loadRows() {
+  $("tabs").innerHTML = LAYER_TABS.map(([key, label]) => `<button data-layer="${key}" class="${key === state.layer ? "on" : ""}">${label}</button>`).join("");
+  $("tabs").querySelectorAll("button").forEach((b) => b.onclick = () => { state.layer = b.dataset.layer; state.page = 0; loadRows(); });
+  let page;
+  try { page = await api(`/api/trace/${encodeURIComponent(state.batch)}/layers/${state.layer}?page=${state.page}`); }
+  catch (e) { $("rows").innerHTML = `<p class="err" style="padding:12px">${esc(e.message)}</p>`; $("page-info").textContent = ""; return; }
+  state.total = page.total;
+  const first = page.page * page.page_size;
+  $("page-info").textContent = page.total ? `${fmtInt(first + 1)}–${fmtInt(first + page.rows.length)} of ${fmtInt(page.total)} rows in ${page.table}` : `No rows of this batch in ${page.table}.`;
+  $("prev").disabled = page.page === 0;
+  $("next").disabled = first + page.rows.length >= page.total;
+  if (!page.rows.length) { $("rows").innerHTML = `<p class="empty" style="padding:12px">No rows of this batch in ${esc(page.table)}.</p>`; return; }
+  const cols = page.columns;
+  $("rows").innerHTML = `<table><thead><tr>${cols.map((c) => `<th data-col="${esc(c.name)}" class="${c.name === state.column ? "sel" : ""}">${esc(c.name)}<small>${esc(c.type)}</small></th>`).join("")}</tr></thead>
+    <tbody>${page.rows.map((r) => `<tr>${cols.map((c) => {
+      const v = r[c.name];
+      const num = typeof v === "number";
+      return `<td class="${num ? "num" : ""}">${esc(Array.isArray(v) ? v.join(", ") : num ? v.toLocaleString("en-US") : v ?? "")}</td>`;
+    }).join("")}</tr>`).join("")}</tbody></table>`;
+  $("rows").querySelectorAll("th").forEach((th) => th.onclick = () => { state.column = th.dataset.col; loadLineage(); loadRowsHeaderMark(); });
+}
+function loadRowsHeaderMark() { $("rows").querySelectorAll("th").forEach((th) => th.classList.toggle("sel", th.dataset.col === state.column)); }
+
+async function loadLineage() {
+  $("lineage-title").textContent = `${state.layer}.${state.column}`;
+  $("lineage-title").hidden = false;
+  let data;
+  try { data = await api(`/api/lineage/${state.layer}/${encodeURIComponent(state.column)}`); }
+  catch (e) { $("lineage").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  $("lineage").innerHTML = `<ul class="chain">${data.steps.map((s) => `<li class="${s.computed_here ? "computed" : ""}">
+    <b>${esc(s.node)}</b> <span class="pill plain">${esc(s.kind)}</span> ${s.relation ? `<code>${esc(s.relation)}</code>` : ""}
+    <div class="from">${s.from.length ? "from " + s.from.map(esc).join(", ") : s.computed_here ? "computed here" : s.kind === "source" ? "loaded by bronze.py from the landed file" : "reference data (dbt seed)"}</div>
+    ${s.sql ? `<pre>${esc(s.sql)}</pre>` : ""}</li>`).join("")}</ul>`;
+}
+
+async function loadTests() {
+  let data;
+  try { data = await api("/api/dbt/tests"); }
+  catch (e) { $("tests").innerHTML = `<tr><td colspan="4" class="err">${esc(e.message)}</td></tr>`; return; }
+  $("tests-meta").textContent = `${data.command || "dbt"} · ${fmtWhen(data.generated_at)}`;
+  $("test-counts").innerHTML = Object.entries(data.counts).map(([k, n]) =>
+    `<span class="pill ${k === "pass" ? "blue" : k === "warn" ? "orange" : "bad"}">${n} ${esc(k)}</span>`).join("");
+  const draw = () => {
+    const f = $("test-filter").value.toLowerCase();
+    const rows = data.tests.filter((t) => !f || `${t.model} ${t.name}`.toLowerCase().includes(f));
+    $("tests").innerHTML = rows.length ? rows.map((t) => `<tr>
+      <td><span class="pill ${t.status === "pass" ? "blue" : t.status === "warn" ? "orange" : "bad"}" title="${esc(t.message || "")}">${esc(t.status)}</span></td>
+      <td>${esc(t.model)}${t.column ? `<span class="from"> · ${esc(t.column)}</span>` : ""}</td>
+      <td><code>${esc(t.name)}</code></td><td class="num">${fmtInt(t.failures)}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="empty">No test matches.</td></tr>`;
+  };
+  $("test-filter").oninput = draw; draw();
+}
+
+async function trace(batch) {
+  state = { ...state, batch, page: 0 };
+  history.replaceState(null, "", `/trace?batch=${encodeURIComponent(batch)}`);
+  $("day").value = batch.replace("authorizations-", "");
+  let data;
+  try { data = await api(`/api/trace/${encodeURIComponent(batch)}`); }
+  catch (e) { $("journey").innerHTML = `<span class="err">${esc(e.message)}</span>`; $("events").innerHTML = ""; $("loads").innerHTML = ""; $("summary").innerHTML = ""; return; }
+  renderJourney(data); renderTimeline(data);
+  loadRows();
+  if (state.column) loadLineage();
+}
+
+$("prev").onclick = () => { state.page = Math.max(0, state.page - 1); loadRows(); };
+$("next").onclick = () => { state.page += 1; loadRows(); };
+$("go").onclick = () => $("day").value && trace(`authorizations-${$("day").value}`);
+$("batch").onchange = () => trace($("batch").value);
+
+(async () => {
+  const wanted = new URLSearchParams(location.search).get("batch");
+  try {
+    const recent = await api("/api/batches/recent");
+    $("batch").innerHTML = recent.map((b) => `<option value="${esc(b.batch_id)}">${esc(b.reference_date)} · ${esc((b.quality_outcome || b.load_status || "").replaceAll("_", " "))}</option>`).join("");
+    if (wanted && !recent.some((b) => b.batch_id === wanted)) $("batch").insertAdjacentHTML("afterbegin", `<option value="${esc(wanted)}">${esc(wanted.replace("authorizations-", ""))}</option>`);
+    const first = wanted || (recent[0] && recent[0].batch_id);
+    if (first) { $("batch").value = first; trace(first); }
+  } catch (e) { $("journey").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  loadTests();
+})();
+</script>
+</body>
+</html>

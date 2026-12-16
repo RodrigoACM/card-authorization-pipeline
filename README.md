@@ -70,7 +70,7 @@ Tableau Desktop reads a Hyper extract (`tableau/data/card_authorizations.hyper`)
 
 ## Run the local services and control panel
 
-In WSL, `bash ops/install.sh` installs Airflow, the ingestion API, dbt docs, Mailpit, and a local control panel as systemd user services that start with WSL and restart on failure. The panel, at http://127.0.0.1:8090, links the portfolio pieces, shows and restarts the services, sends a daily batch for any generator scenario, and versions the decline-rate threshold, always against `autorizacoes_dev`. Its *How it works* page (http://127.0.0.1:8090/diagram) explains the flow, the Airflow tasks, dbt and its model lineage, and the Git flow in diagrams. It is a removable add-on. See [local services and control panel](docs/local-services.md).
+In WSL, `bash ops/install.sh` installs Airflow, the ingestion API, dbt docs, Mailpit, and a local control panel as systemd user services that start with WSL and restart on failure. The panel, at http://127.0.0.1:8090, links the portfolio pieces, shows and restarts the services, sends a daily batch for any generator scenario, and versions the decline-rate threshold, always against `autorizacoes_dev`. Its *Trace a batch* page (http://127.0.0.1:8090/trace) follows one day from its manifest to Gold: totals per layer, decisions, rows of each layer, dbt test results, and column lineage. Its *How it works* page (http://127.0.0.1:8090/diagram) explains the flow, the Airflow tasks, dbt and its model lineage, and the Git flow in diagrams. It is a removable add-on. See [local services and control panel](docs/local-services.md).
 
 ## Run production side by side
 
