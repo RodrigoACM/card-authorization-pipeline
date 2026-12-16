@@ -1,6 +1,7 @@
 """Deployment steps, with real Git repositories in temporary folders and fake
 Airflow, PostgreSQL, and systemd."""
 
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -66,6 +67,7 @@ class Rows(list):
         return list(self)
 
 
+@unittest.skipIf(os.name == "nt", "deployments run in WSL (Linux) only")
 class DeploymentTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))

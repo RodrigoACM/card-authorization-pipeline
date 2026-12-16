@@ -30,7 +30,6 @@ from argparse import ArgumentParser
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -409,6 +408,8 @@ class Deployment:
 
     @contextmanager
     def lock(self):
+        import fcntl  # Deployments run in WSL only; imported here so Windows can import the module.
+
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         with open(STATE_DIR / f"deploy-{self.environment.name}.lock", "w") as handle:
             try:
