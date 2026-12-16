@@ -1,6 +1,7 @@
 """Deployment steps, with real Git repositories in temporary folders and fake
 Airflow, PostgreSQL, and systemd."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -54,6 +55,9 @@ class FakeConnection:
         rows = []
         if "schema_migrations" in sql:
             rows = [(v,) for v in self.store["applied"]]
+        elif "status = 'succeeded'" in sql:
+            last = self.store.get("last_succeeded")
+            rows = [(last,)] if last else []
         elif "to_regclass" in sql:
             rows = [("audit.deployments",)]
         elif "information_schema.columns" in sql:
@@ -133,6 +137,53 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(self.store["records"][-1][4], "succeeded")
         self.assertEqual(self.store["records"][-1][2], self.first)
         self.assertEqual(self.notified, [])
+
+    def test_a_run_that_stopped_halfway_is_redone_from_the_last_success(self):
+        # The WSL shut down during dbt build: the clone already holds the new
+        # commit, but audit.deployments still names the one before it.
+        new = commit(self.source, "dbt/models/x.sql", "select 1")
+        git(self.target, "pull", "-q")
+        self.store["last_succeeded"] = self.first
+        airflow = FakeAirflow()
+        self.deployment(new, airflow).execute()
+        self.assertTrue(any("build" in args for args in self.commands), self.commands)
+        self.assertEqual(airflow.paused_calls, [True, False])
+        self.assertEqual(self.store["records"][-1][4], "succeeded")
+
+    def test_a_repeated_successful_run_changes_nothing(self):
+        new = commit(self.source, "dbt/models/x.sql", "select 1")
+        git(self.target, "pull", "-q")
+        self.store["last_succeeded"] = new
+        self.deployment(new).execute()
+        self.assertFalse(any("build" in args for args in self.commands))
+
+    def test_progress_file_follows_the_steps(self):
+        new = commit(self.source, "sql/migrations/002_more.sql", "-- more")
+        progress = deploy.Progress("prod", new, run_url="https://example.test/run/1")
+        self.deployment(new, environment=self.environment("prod", backup=True),
+                        progress=progress).execute()
+        state = json.loads(progress.path.read_text())
+        self.assertEqual(progress.path.name, "deploy-prod.progress.json")
+        self.assertEqual(state["status"], "succeeded")
+        self.assertEqual(state["previous_sha"], self.first)
+        titles = [step["title"] for step in state["steps"]]
+        self.assertTrue(titles[0].startswith("Clone"))
+        self.assertLess(titles.index("Back up autorizacoes_prod"), titles.index("Apply the migrations"))
+        self.assertTrue(titles[-1].startswith("Unpause"))
+        self.assertTrue(all(step["status"] == "succeeded" for step in state["steps"]))
+        self.assertIn("Services healthy.", sum((step["lines"] for step in state["steps"]), []))
+
+    def test_progress_file_marks_the_failed_step(self):
+        new = commit(self.source, "dags/new.py", "x = 1")
+        self.healthy = False
+        progress = deploy.Progress("dev", new)
+        with self.assertRaises(DeployError):
+            self.deployment(new, health_timeout=30, progress=progress).execute()
+        state = json.loads(progress.path.read_text())
+        self.assertEqual(state["status"], "failed")
+        self.assertIn("Not healthy", state["message"])
+        self.assertEqual(state["steps"][-1]["status"], "failed")
+        self.assertTrue(state["steps"][-1]["title"].startswith("Restart"))
 
     def test_production_backs_up_before_applying_a_migration(self):
         new = commit(self.source, "sql/migrations/002_more.sql", "-- more")

@@ -194,6 +194,7 @@
   <div class="header-pills">
     <a class="pill orange plain diagram-pill" href="/diagram" title="Flow, Airflow tasks, dbt lineage, and Git flow">How it works · diagram</a>
     <a class="pill blue plain diagram-pill" href="/trace" title="One batch from its manifest to Gold: totals, decisions, rows, tests, and lineage">Trace a batch</a>
+    <a class="pill orange plain diagram-pill" href="/release" title="One change from its pull request to production, live">Release · live</a>
     <span class="pill blue" id="target-pill">…</span>
     <span class="pill orange plain">production locked</span>
   </div>
@@ -640,11 +641,21 @@ async function loadDeployments() {
   if (!rows.length) { $("deployments").innerHTML = `<tr><td colspan="6" class="note">No deployments recorded yet.</td></tr>`; return; }
   const live = rows.find((d) => d.status === "succeeded");
   $("deployed-version").textContent = live ? `running ${live.commit_sha.slice(0, 7)}` : "";
-  $("deployments").innerHTML = rows.map((d) => `<tr>
+  // A failure that a later deployment of the same environment fixed stays in the
+  // history, but muted: the environment is healthy again.
+  const fixedBy = (d, i) => rows.slice(0, i).reverse().find((n) => n.environment === d.environment && n.status === "succeeded");
+  const statusPill = (d, i) => {
+    if (d.status === "succeeded") return `<span class="pill blue" title="${esc(d.message || "")}">succeeded</span>`;
+    const fix = fixedBy(d, i);
+    return fix
+      ? `<span class="pill plain" title="${esc(`${d.message || "Failed."} Fixed by the next deployment, ${fix.commit_sha.slice(0, 7)}.`)}">failed, then fixed</span>`
+      : `<span class="pill bad" title="${esc(d.message || "")}">failed</span>`;
+  };
+  $("deployments").innerHTML = rows.map((d, i) => `<tr>
     <td class="date">${esc(new Date(String(d.recorded_at).replace(" ", "T")).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }))}</td>
     <td><code>${esc(d.commit_sha.slice(0, 7))}</code>${d.previous_sha ? ` <span class="note">from ${esc(d.previous_sha.slice(0, 7))}</span>` : ""}</td>
     <td><span class="pill ${d.kind === "rollback" ? "orange" : "plain"}">${esc(d.kind)}</span></td>
-    <td><span class="pill ${d.status === "succeeded" ? "blue" : "bad"}" title="${esc(d.message || "")}">${esc(d.status)}</span></td>
+    <td>${statusPill(d, i)}</td>
     <td>${esc((d.migrations_applied || []).join(", ") || "–")}</td>
     <td>${d.workflow_run_url && /^https:\/\/github\.com\//.test(d.workflow_run_url) ? `<a href="${esc(d.workflow_run_url)}" target="_blank" rel="noopener">log</a>` : "–"}</td>
   </tr>`).join("");
