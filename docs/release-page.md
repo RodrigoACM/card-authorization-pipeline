@@ -11,12 +11,12 @@ http://127.0.0.1:8090/release follows one change from its pull request to produc
 | Promotion PR | a `develop` → `main` pull request carries the change | GitHub: pull requests |
 | Your approval | the promotion is merged (the only gate to production) | GitHub: pull requests |
 | Deploy production | `deploy.py` finished on the promotion's merge commit, backup and migrations included | progress file, else the Deploy workflow run |
-| Release | the `prod-YYYY.MM.DD-N` tag points at that commit | GitHub: releases |
+| Release | the `vX.Y.Z` tag points at that commit | GitHub: releases |
 | Delete the branch | the head branch no longer exists (optional, done by hand) | GitHub: branches |
 
 By default it follows the latest pull request into `develop`; the selector picks an earlier one. The promotion is the first `develop` → `main` pull request that is still open or merged after the change.
 
-Above the stages, each environment shows the commit its clone is on (`git log -1` in `/mnt/c/Projetos/Pipeline` and `AUTH_PROD_DIR`, default `/mnt/c/Projetos/Pipeline-prod`) and, for production, the release that points at it. The card flashes when the commit changes. Below, *Deployment steps* lists each step of the latest deployment of development or production with its duration and last log lines; it switches to production by itself when a production deployment starts. *Live activity* lists every change seen while the page is open, and the important ones also pop up at the bottom of the screen.
+Above the stages, each environment shows its version with the short commit beside it: production the release tag that points at its commit, development the same tag or, when it is ahead, the next patch with `-dev` (for example `v1.0.1-dev`). The commit is the one its clone is on (`git log -1` in `/mnt/c/Projetos/Pipeline` and `AUTH_PROD_DIR`, default `/mnt/c/Projetos/Pipeline-prod`). The card flashes when the commit changes. Below, *Deployment steps* lists each step of the latest deployment of development or production with its duration and last log lines; it switches to production by itself when a production deployment starts. *Live activity* lists every change seen while the page is open, and the important ones also pop up at the bottom of the screen.
 
 ## Sources, all read only
 

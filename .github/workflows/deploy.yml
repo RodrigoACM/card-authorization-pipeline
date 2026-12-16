@@ -55,8 +55,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="prod-$(date -u +%Y.%m.%d)-${GITHUB_RUN_NUMBER}"
+          # Semantic version: the latest vX.Y.Z tag plus one patch, unless the
+          # promotion pull request is labeled release:minor or release:major.
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name' \
+            | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+          labels="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].labels[].name' || true)"
+          bump=patch
+          grep -qx 'release:minor' <<< "$labels" && bump=minor
+          grep -qx 'release:major' <<< "$labels" && bump=major
+          if [ -z "$latest" ]; then
+            tag=v1.0.0
+          else
+            IFS=. read -r major minor patch <<< "${latest#v}"
+            case "$bump" in
+              major) tag="v$((major + 1)).0.0" ;;
+              minor) tag="v${major}.$((minor + 1)).0" ;;
+              *) tag="v${major}.${minor}.$((patch + 1))" ;;
+            esac
+          fi
           previous="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty')"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Production $tag" --generate-notes ${previous:+--notes-start-tag "$previous"}
-          echo "Released $tag. Roll back to it with Actions -> Rollback (ref: $tag)."
+          echo "Released $tag ($bump). Roll back to it with Actions -> Rollback (ref: $tag)."

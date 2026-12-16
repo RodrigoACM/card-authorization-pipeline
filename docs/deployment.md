@@ -35,7 +35,7 @@ A run can also stop without recording anything: the runner loses its machine (th
 
 ## Releases and rollback
 
-A production deployment is tagged as a GitHub release (`prod-YYYY.MM.DD-<run>`). **Actions → Rollback** puts an environment back on an earlier release or commit, unless that would leave the database ahead of the code (migrations only go forward). See [releases and rollback](rollback.md).
+A production deployment is tagged as a GitHub release with a semantic version (`vX.Y.Z`). **Actions → Rollback** puts an environment back on an earlier release or commit, unless that would leave the database ahead of the code (migrations only go forward). See [releases and rollback](rollback.md).
 
 ## One-time setup
 

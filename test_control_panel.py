@@ -586,3 +586,21 @@ class LatestReleaseTest(unittest.TestCase):
         ]}
         github = release.GitHub("owner/repo", "t", opener=FakeOpener(routes), ttl=0)
         self.assertEqual(release.latest_release(github)["tag"], "prod-16")
+
+
+class VersionLabelTest(unittest.TestCase):
+    def test_production_shows_its_tag_and_development_the_next_patch(self):
+        releases = [{"tag_name": "v1.0.9", "target_commitish": "old"},
+                    {"tag_name": "v1.0.10", "target_commitish": "p1"},
+                    {"tag_name": "prod-2026.12.16-18", "target_commitish": "p1"}]
+        versions = {"dev": {"sha": "d1"}, "prod": {"sha": "p1"}}
+        release.label_versions(versions, releases)
+        self.assertEqual(versions["prod"]["version"], "v1.0.10")
+        self.assertEqual(versions["dev"]["version"], "v1.0.11-dev")
+
+    def test_first_semantic_release_is_1_0_0(self):
+        versions = {"dev": {"sha": "d1"}, "prod": {"sha": "x"}}
+        release.label_versions(versions, [{"tag_name": "prod-2026.12.16-18", "target_commitish": "x"}])
+        self.assertEqual(versions["prod"]["version"], "prod-2026.12.16-18")
+        self.assertEqual(versions["dev"]["version"], "v1.0.0-dev")
+        self.assertIsNone(release.semver("v1.2"))

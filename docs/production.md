@@ -66,7 +66,7 @@ The load stops at the first error. Running it again continues: applied migration
 
 ## Releases
 
-A release to production is the promotion pull request from `develop` to `main`. Its merge deploys production by itself, migrations included, after a database backup: see [continuous deployment](deployment.md). Each one becomes a GitHub release (`prod-YYYY.MM.DD-<run>`) to roll back to: see [releases and rollback](rollback.md). `prod.sh update` remains for updating by hand; it lists pending migrations and never applies them.
+A release to production is the promotion pull request from `develop` to `main`. Its merge deploys production by itself, migrations included, after a database backup: see [continuous deployment](deployment.md). Each one becomes a GitHub release with a semantic version (`vX.Y.Z`) to roll back to: see [releases and rollback](rollback.md). `prod.sh update` remains for updating by hand; it lists pending migrations and never applies them.
 
 ## Stop or remove
 
