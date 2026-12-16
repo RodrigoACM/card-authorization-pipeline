@@ -116,6 +116,19 @@ Tableau reads one file, `C:\Projetos\Pipeline\tableau\data\card_authorizations.h
 | Seen in Tableau | Reopen the workbook, or **Data → Refresh** with it open. |
 | Location | `AUTH_TABLEAU_EXTRACT` overrides the default path. |
 
+### Schema contract
+
+`contracts/tableau_extract.json` is the extract's contract: every table, every column with its Hyper type and nullability, in order, plus a few rules (key columns that cannot repeat, required columns, a minimum row count). The workbooks depend on these names and types, so a change in the Gold views that would break them is caught before Tableau sees it.
+
+| Where | What happens |
+|---|---|
+| Every build | `tableau_extract.py` checks the new file against the contract before moving it over the published one. A file that breaks it is discarded, the task fails with the list of problems, and Tableau keeps the last good extract. |
+| Published file | Before it is replaced, the current extract is copied to `card_authorizations.previous.hyper` in the same folder, so the last good version is always one copy away. |
+| CI | `test_extract_contract.py` tests the checker, and `test_gold.py` builds a real extract from the CI database and checks it against the contract. |
+| By hand | `python extract_contract.py --check tableau/data/card_authorizations.hyper` checks any file. |
+
+A deliberate change to the Gold views (a new column for a dashboard) updates the contract in the same pull request: build the extract, then `python extract_contract.py --write tableau/data/card_authorizations.hyper --version 1.1`, and review the diff, one line per column.
+
 On Windows an extract that Tableau holds open cannot be replaced: if `refresh_tableau_extract` fails with a permission error, close the workbook and clear the task in Airflow (or run the script).
 
 `ops/install.sh` installs `tableauhyperapi` into the Airflow environment; `ops/tableau-extract.sh` installs it too when it is missing.

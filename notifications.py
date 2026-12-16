@@ -27,6 +27,7 @@ KINDS = {
     "late_or_incomplete": "Late or incomplete batch",
     "pending_review": "Pending review",
     "anomaly_published": "Operational anomaly published",
+    "deploy_failed": "Deployment failed",
 }
 
 
@@ -69,14 +70,17 @@ class Notification:
 
     @property
     def subject(self) -> str:
-        return f"{subject_prefix()} {KINDS[self.kind]}: {self.batch_id or self.reference_date}"
+        about = self.batch_id or self.reference_date or self.details.get("Environment") or self.status
+        return f"{subject_prefix()} {KINDS[self.kind]}: {about}"
 
     def body(self) -> str:
-        lines = [
-            KINDS[self.kind],
-            "",
-            f"Reference date: {self.reference_date or 'unknown'}",
-            f"Batch ID: {self.batch_id or 'unknown'}",
+        lines = [KINDS[self.kind], ""]
+        if self.reference_date or self.batch_id:
+            lines += [
+                f"Reference date: {self.reference_date or 'unknown'}",
+                f"Batch ID: {self.batch_id or 'unknown'}",
+            ]
+        lines += [
             f"Status: {self.status}",
             f"Action taken: {self.action}",
         ]

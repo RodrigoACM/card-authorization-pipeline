@@ -4,7 +4,7 @@
 #   bash ops/prod.sh install   # clone main, start the production Airflow and API, create the connection
 #   bash ops/prod.sh load      # migrations + 2026 history + January 2027 (runs in the background)
 #   bash ops/prod.sh status    # services, load progress, and what autorizacoes_prod holds
-#   bash ops/prod.sh update    # bring the clone to the latest main and restart (no migrations)
+#   bash ops/prod.sh update    # by hand: latest main and restart, no migrations (the CD does this after each merge)
 #   bash ops/prod.sh extract   # rebuild the production Tableau extract by hand
 #
 # Production lives next to development and never shares its state:
@@ -141,11 +141,7 @@ cmd_install() {
   else
     echo "Keeping existing $PROD_ENV"
   fi
-  for unit in "$PROD_DIR"/ops/systemd-prod/*; do
-    sed -e "s|@PROD_DIR@|$PROD_DIR|g" "$unit" > "$UNIT_DIR/$(basename "$unit")"
-  done
-  systemctl --user daemon-reload
-  systemctl --user enable --quiet "$TARGET"
+  cmd_units
   systemctl --user restart "$TARGET"
   echo "Waiting for the production Airflow on 8180 (first start creates its metadata, up to 3 min) ..."
   wait_for_url http://127.0.0.1:8180/api/v2/monitor/health 240 \
@@ -180,6 +176,16 @@ cmd_install() {
   echo "Airflow prod: http://127.0.0.1:8180 (user admin, password in ~/.local/share/autorizacoes-airflow-prod/simple_auth_manager_passwords.json.generated)"
   echo "API prod:     http://127.0.0.1:8100/docs"
   echo "Next: bash $PROD_DIR/ops/prod.sh load"
+}
+
+# Render the production units from this clone; the deployment calls it when they change.
+cmd_units() {
+  mkdir -p "$UNIT_DIR"
+  for unit in "$PROD_DIR"/ops/systemd-prod/*; do
+    sed -e "s|@PROD_DIR@|$PROD_DIR|g" "$unit" > "$UNIT_DIR/$(basename "$unit")"
+  done
+  systemctl --user daemon-reload
+  systemctl --user enable --quiet "$TARGET"
 }
 
 cmd_load() {
@@ -290,6 +296,7 @@ case "${1:-}" in
   _load) cmd__load ;;
   status) cmd_status ;;
   update) cmd_update ;;
+  units) cmd_units ;;
   extract) cmd_extract ;;
   *) sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

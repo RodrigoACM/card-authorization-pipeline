@@ -58,6 +58,12 @@ class IngestionAPITest(unittest.TestCase):
             "pipeline_trigger": "disabled",
         })
 
+    def test_refuses_a_request_for_another_host(self):
+        response = self.client.post("/batches", json=self.batch,
+                                    headers={"Host": "attacker.example"})
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(self.file.exists())
+
     def test_returns_existing_receipt_without_replacing_original(self):
         first = self.client.post("/batches", json=self.batch)
         retry = self.client.post("/batches", json=self.batch)

@@ -391,15 +391,15 @@
 <section class="block" id="git">
   <div class="eyebrow o">6 · Change management</div>
   <h2>How a change reaches main</h2>
-  <p class="lead">Code follows its own promotion path, separate from the data. Every change goes through a pull request, is tested by GitHub Actions on throwaway data, and reaches <code>main</code> only with the owner's approval.</p>
+  <p class="lead">Code follows its own promotion path, separate from the data. Every change goes through a pull request, is tested by GitHub Actions on throwaway data, and reaches <code>main</code> only with the owner's approval. Every merge is then deployed by itself (continuous deployment): a self-hosted runner in WSL updates the matching stack, applies the migrations, restarts the services, and checks their health.</p>
   <div class="card glow-orange stage">
     <svg id="git-svg" viewBox="0 0 1600 430" role="img" aria-label="Git branching flow"></svg>
   </div>
   <div class="grid g4" style="margin-top:16px">
     <div class="card step"><h3><span class="n">1</span>Branch</h3><p>One branch per roadmap stage, with a descriptive name, created from <code>develop</code>. Fixes during the stage are new commits on the same branch.</p><div class="where">claude/&lt;what-it-does&gt;</div></div>
     <div class="card step"><h3><span class="n">2</span>PR to develop + CI</h3><p>GitHub Actions runs the unit tests on Windows (Python 3.12) and Ubuntu (3.14), and Bronze → Silver → Gold with dbt on a disposable PostgreSQL 18.</p><div class="where">.github/workflows/tests.yml</div></div>
-    <div class="card step"><h3><span class="n">3</span>Merge when green</h3><p>With CI green the PR is merged into <code>develop</code>, which is tested against <code>autorizacoes_dev</code>. The source branch is then deleted.</p><div class="where">develop ↔ autorizacoes_dev</div></div>
-    <div class="card step o"><h3><span class="n">4</span>Promotion to main</h3><p>One separate PR <code>develop → main</code> per stage. CI runs again, and it is merged only after the owner says OK.</p><div class="where">main ↔ autorizacoes_prod</div></div>
+    <div class="card step"><h3><span class="n">3</span>Merge when green</h3><p>With CI green the PR is merged into <code>develop</code> and the deploy workflow updates the development stack (<code>autorizacoes_dev</code>). The source branch is then deleted.</p><div class="where">.github/workflows/deploy.yml → dev</div></div>
+    <div class="card step o"><h3><span class="n">4</span>Promotion to main</h3><p>One separate PR <code>develop → main</code> per stage. CI runs again, and it is merged only after the owner says OK; the merge deploys production, with a database backup before any migration.</p><div class="where">.github/workflows/deploy.yml → prod</div></div>
   </div>
   <div class="callout">Kept out of Git on purpose: credentials, generated batches, quarantined files, Tableau workbooks and extracts. GitHub holds only code, SQL, tests, example settings and docs.</div>
 </section>
@@ -776,7 +776,7 @@ const COLS = ["Sources & seeds", "Silver · checks", "", "Silver", "", "", "Gold
   box(900, 236, 330, 92, "rgba(46,168,255,.6)", [
     ["PR → develop", "title", { style: "font-size:15px" }],
     ["CI: Windows · Ubuntu · PostgreSQL+dbt"],
-    ["green → merged · branch deleted", "line", { fill: "#2fd27a" }],
+    ["green → merged · deployed to dev", "line", { fill: "#2fd27a" }],
   ]);
   // promotion PR
   dot(1080, 210, "#2ea8ff");
@@ -784,9 +784,10 @@ const COLS = ["Sources & seeds", "Silver · checks", "", "Silver", "", "", "Gold
   dot(1180, 210, "#2ea8ff");
   dot(1300, 80, "#ff8a1f", 12);
   dot(400, 80, "#ff8a1f");
-  box(1290, 112, 290, 76, "rgba(255,138,31,.7)", [
+  box(1290, 112, 290, 95, "rgba(255,138,31,.7)", [
     ["Promotion PR develop → main", "title", { style: "font-size:15px" }],
     ["CI again · waits for the owner's OK", "line", { fill: "#ff8a1f" }],
+    ["merged → deployed to prod", "line", { fill: "#2fd27a" }],
   ]);
   text(svg, 1300, 52, "release", "line", { "text-anchor": "middle", fill: "#ff8a1f" });
   text(svg, 400, 52, "previous release", "line", { "text-anchor": "middle" });

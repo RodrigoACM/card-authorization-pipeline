@@ -8,7 +8,9 @@ batch ID and the SHA-256 of the landed bytes.
 1. ``load_bronze`` replaces the batch's Bronze rows and audits the load. A file
    that breaks its contract or manifest is rejected at once, without retries.
 2. ``build_silver`` runs ``dbt build``: seeds, Silver models, and the critical
-   tests. A failed test stops the run; a lost connection is retried.
+   tests. A failed test stops the run; a lost connection is retried. It then
+   reconciles the load (manifest, Bronze, Silver plus quarantine) in
+   ``audit.batch_reconciliation``; a mismatch fails the run unpublished.
 3. ``evaluate_quality`` records the decision in ``audit.batch_quality_results``
    and branches on it:
 
@@ -27,11 +29,15 @@ batch ID and the SHA-256 of the landed bytes.
    reads the day's decline rate against the rule in effect on its reference
    date, and audits the publication in ``audit.batch_publications``. A decline
    rate above the threshold is published with an "Operational anomaly
-   published" email; it never blocks publication.
+   published" email (recorded as suppressed, not sent, when the run is a
+   backfill); it never blocks publication. Before the audit, Gold is
+   reconciled with Silver; a mismatch fails the task.
 8. ``refresh_tableau_extract`` rebuilds the Tableau extract (one Hyper file
    with the report and pipeline-health views) at the end of every run,
    published or not, so the dashboards show rejected and pending days too.
-   Tableau never connects to PostgreSQL.
+   The new file is checked against its contract and its daily totals against
+   Gold before it replaces the published one. Tableau never connects to
+   PostgreSQL.
 
 Every task retries transient errors three times with exponential backoff.
 After the last attempt fails, an email goes to the local test SMTP inbox.
@@ -100,6 +106,12 @@ previous published output remains available. Either answer is recorded in
             type=["null", "string"],
             description="Hash announced by the ingestion API. Leave empty for a manual reload.",
         ),
+        "backfill": Param(
+            False,
+            type="boolean",
+            description="Reprocessing a day on purpose: a decline alert is recorded as "
+                        "suppressed instead of emailed again.",
+        ),
     },
     doc_md=__doc__,
 )
@@ -135,6 +147,8 @@ def authorization_batch_bronze():
         from pipeline_common import connection_settings
         from quality import DbtFailure, build_silver as run_build, dbt_environment
 
+        from reconciliation import ReconciliationError, StaleLoad, reconcile
+
         env = dbt_environment(**connection_settings())
         with connect() as conn:
             try:
@@ -142,7 +156,20 @@ def authorization_batch_bronze():
             except DbtFailure as error:
                 # A failed critical test or model is not transient.
                 raise AirflowFailException(str(error)) from error
-        print(output[-4000:])
+            print(output[-4000:])
+            try:
+                layers = reconcile(
+                    conn, "silver", load["batch_id"], load["load_id"],
+                    dag_id=DAG_ID, dag_run_id=get_current_context()["dag_run"].run_id,
+                )
+            except StaleLoad as error:
+                raise AirflowSkipException(str(error)) from error
+            except ReconciliationError as error:
+                # Records went missing or appeared between layers: never publish.
+                raise AirflowFailException(str(error)) from error
+        print("Reconciled: " + ", ".join(
+            f"{layer.stage} {layer.authorization_count:,}" for layer in layers
+        ))
         return load
 
     @task.branch(execution_timeout=timedelta(minutes=5))
@@ -268,10 +295,7 @@ def authorization_batch_bronze():
         from bronze import code_revision
         from notifications import send_notification
         from pipeline_common import connection_settings
-        from publication import (
-            decline_alert_notification, publish_gold as run_publish, read_publication,
-            record_publication,
-        )
+        from publication import audit_and_alert, publish_gold as run_publish, read_publication
         from quality import DbtFailure, StaleLoad, dbt_environment
 
         context = get_current_context()
@@ -286,24 +310,28 @@ def authorization_batch_bronze():
                 outcome = read_publication(conn, load["batch_id"], load["load_id"])
             except StaleLoad as error:
                 raise AirflowSkipException(str(error)) from error
-            alert_status = "not_needed"
-            if outcome.is_decline_alert:
-                try:
-                    send_notification(decline_alert_notification(outcome))
-                    alert_status = "sent"
-                except Exception as error:  # Publication stands; the audit says so.
-                    print(f"Could not send the decline alert email: {error}")
-                    alert_status = "send_failed"
-            record_publication(
+            from reconciliation import ReconciliationError, reconcile
+
+            try:
+                reconcile(
+                    conn, "gold", load["batch_id"], load["load_id"],
+                    dag_id=DAG_ID, dag_run_id=context["dag_run"].run_id,
+                )
+            except ReconciliationError as error:
+                raise AirflowFailException(str(error)) from error
+            backfill = bool(context["params"].get("backfill"))
+            alert_status = audit_and_alert(
                 conn,
                 outcome,
-                alert_status=alert_status,
+                send_notification,
                 dag_id=DAG_ID,
                 dag_run_id=context["dag_run"].run_id,
                 revision=code_revision(REPOSITORY),
+                backfill=backfill,
             )
         print(
-            f"{outcome.batch_id}: published, decline_rate={outcome.decline_rate}, "
+            f"{outcome.batch_id}: published{' (backfill)' if backfill else ''}, "
+            f"decline_rate={outcome.decline_rate}, "
             f"threshold={outcome.decline_rate_threshold} ({outcome.decline_rule_version}), "
             f"alert={alert_status}"
         )
@@ -318,11 +346,21 @@ def authorization_batch_bronze():
 
     @task(trigger_rule="all_done", execution_timeout=timedelta(minutes=10))
     def refresh_tableau_extract() -> dict:
+        from reconciliation import record
         from tableau_extract import build_extract, default_output
 
+        context = get_current_context()
+        batch_id = context["params"]["batch_id"]
+        load = context["ti"].xcom_pull(task_ids="load_bronze") or {}
         output = default_output()
         with connect() as conn:
-            counts = build_extract(conn, output)
+            def audit(layer):
+                record(
+                    conn, "tableau_extract", batch_id, load.get("load_id"), None, [layer],
+                    dag_id=DAG_ID, dag_run_id=context["dag_run"].run_id,
+                )
+
+            counts = build_extract(conn, output, on_reconciled=audit)
         print(f"Tableau extract written to {output}: {counts}")
         return counts
 

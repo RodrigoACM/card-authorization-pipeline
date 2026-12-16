@@ -1,10 +1,13 @@
-"""Read-only view of the latest batches in the development audit tables."""
+"""Read-only views of the development audit tables: latest batches and deployments."""
 
 from decimal import Decimal
 
 from .config import ALLOWED_DATABASE, Settings, TargetNotAllowed
 
-OPTIONAL_TABLES = ("audit.batch_quality_results", "audit.batch_reviews", "audit.batch_publications")
+OPTIONAL_TABLES = (
+    "audit.batch_quality_results", "audit.batch_reviews", "audit.batch_publications",
+    "audit.batch_reconciliation",
+)
 
 
 def build_query(available: set[str]) -> str:
@@ -28,6 +31,17 @@ def build_query(available: set[str]) -> str:
             SELECT decline_rule_version, is_decline_alert, alert_status
             FROM audit.batch_publications
             WHERE load_id = l.load_id ORDER BY publication_id DESC LIMIT 1) p ON true""")
+    if "audit.batch_reconciliation" in available:
+        # The latest check of each layer of the load: true when every one matched.
+        columns += ["c.reconciled", "c.reconciliation_problems"]
+        joins.append("""LEFT JOIN LATERAL (
+            SELECT bool_and(matches) AS reconciled,
+                   array_remove(array_agg(CASE WHEN NOT matches
+                       THEN stage || ': ' || difference END), NULL) AS reconciliation_problems
+            FROM (SELECT DISTINCT ON (stage) stage, matches, difference
+                  FROM audit.batch_reconciliation
+                  WHERE load_id = l.load_id AND batch_id = l.batch_id
+                  ORDER BY stage, reconciliation_id DESC) latest) c ON true""")
     return (
         f"SELECT {', '.join(columns)} FROM ("
         "SELECT DISTINCT ON (batch_id) * FROM audit.batch_loads "
@@ -76,3 +90,31 @@ def _plain(value):
     if value is None or isinstance(value, (bool, int, str, list)):
         return value
     return str(value)
+
+
+def recent_deployments(settings: Settings, limit: int = 8, connector=connect,
+                       expected_database: str = ALLOWED_DATABASE) -> list[dict]:
+    """The latest deployments of development (audit.deployments), newest first."""
+    if settings.database != expected_database:
+        raise TargetNotAllowed(f"The panel only reads {expected_database}.")
+    with connector(settings) as conn:
+        current = conn.execute("SELECT current_database()").fetchone()[0]
+        if current != expected_database:
+            raise TargetNotAllowed(f"Connected to {current!r}, expected {expected_database!r}.")
+        if conn.execute("SELECT to_regclass('audit.deployments')").fetchone()[0] is None:
+            return []
+        has_kind = conn.execute(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = 'audit' "
+            "AND table_name = 'deployments' AND column_name = 'kind'").fetchone() is not None
+        cursor = conn.execute(
+            "SELECT environment, commit_sha, previous_sha, status, migrations_applied, "
+            "workflow_run_url, message, recorded_at, "
+            + ("kind" if has_kind else "'deploy' AS kind")
+            + " FROM audit.deployments ORDER BY deployment_id DESC LIMIT %s",
+            (limit,),
+        )
+        names = [column.name for column in cursor.description]
+        return [
+            {name: _plain(value) for name, value in zip(names, row, strict=True)}
+            for row in cursor.fetchall()
+        ]

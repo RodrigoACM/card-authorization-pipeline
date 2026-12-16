@@ -193,6 +193,7 @@
   </div>
   <div class="header-pills">
     <a class="pill orange plain diagram-pill" href="/diagram" title="Flow, Airflow tasks, dbt lineage, and Git flow">How it works · diagram</a>
+    <a class="pill blue plain diagram-pill" href="/trace" title="One batch from its manifest to Gold: totals, decisions, rows, tests, and lineage">Trace a batch</a>
     <span class="pill blue" id="target-pill">…</span>
     <span class="pill orange plain">production locked</span>
   </div>
@@ -281,6 +282,15 @@
       <tbody id="batches"></tbody>
     </table>
     <p class="note">Read-only query on the <code>autorizacoes_dev</code> audit tables.</p>
+  </section>
+
+  <section class="card span-12">
+    <h2>Deployments <span class="pill plain" id="deployed-version"></span></h2>
+    <table>
+      <thead><tr><th>When</th><th>Commit</th><th>Kind</th><th>Status</th><th>Migrations</th><th>Run</th></tr></thead>
+      <tbody id="deployments"></tbody>
+    </table>
+    <p class="note">Each merge into <code>develop</code> is deployed here by the self-hosted runner (<code>audit.deployments</code>, read-only). Production releases and rollbacks are on GitHub (Actions, Releases).</p>
   </section>
 
   <section class="card span-4">
@@ -563,6 +573,7 @@ function qualityPill(b) {
   const cls = outcome === "accepted" ? "blue" : outcome === "pending_review" ? "orange" : "bad";
   let html = `<span class="pill ${cls}">${esc(outcome.replace("_", " "))}</span>`;
   if (b.review_decision) html += ` <span class="pill plain">review ${esc(b.review_decision)}</span>`;
+  if (b.reconciled === false) html += ` <span class="pill bad" title="${esc((b.reconciliation_problems || []).join("; "))}">not reconciled</span>`;
   if (b.rejection_reasons && b.rejection_reasons.length) html += `<span class="reason">${esc(b.rejection_reasons.join(", "))}</span>`;
   return html;
 }
@@ -574,7 +585,7 @@ async function loadBatches() {
   if (!rows.length) { $("batches").innerHTML = `<tr><td colspan="6" class="note">No loads yet.</td></tr>`; return; }
 
   $("batches").innerHTML = rows.slice(0, 10).map((b) => `<tr>
-    <td class="date">${esc(b.reference_date)}</td>
+    <td class="date"><a href="/trace?batch=${encodeURIComponent(b.batch_id)}" title="Trace this batch">${esc(b.reference_date)}</a></td>
     <td><span class="pill ${b.load_status === "loaded" ? "blue" : b.load_status === "failed" ? "bad" : "orange"}">${esc(b.load_status)}</span></td>
     <td>${qualityPill(b)}</td>
     <td class="num">${fmtInt(b.loaded_authorization_count)}</td>
@@ -616,11 +627,29 @@ async function loadBatches() {
     }),
     { color: "#ff8a1f", glowId: "glow-orange", threshold: true, axisFormat: (v) => fmtPct(v, 0), format: (v) => fmtPct(v) });
 }
+async function loadDeployments() {
+  let rows;
+  try { rows = await api("/api/deployments"); }
+  catch (e) { $("deployments").innerHTML = `<tr><td colspan="6" class="note">${esc(e.message || e)}</td></tr>`; return; }
+  if (!rows.length) { $("deployments").innerHTML = `<tr><td colspan="6" class="note">No deployments recorded yet.</td></tr>`; return; }
+  const live = rows.find((d) => d.status === "succeeded");
+  $("deployed-version").textContent = live ? `running ${live.commit_sha.slice(0, 7)}` : "";
+  $("deployments").innerHTML = rows.map((d) => `<tr>
+    <td class="date">${esc(new Date(String(d.recorded_at).replace(" ", "T")).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }))}</td>
+    <td><code>${esc(d.commit_sha.slice(0, 7))}</code>${d.previous_sha ? ` <span class="note">from ${esc(d.previous_sha.slice(0, 7))}</span>` : ""}</td>
+    <td><span class="pill ${d.kind === "rollback" ? "orange" : "plain"}">${esc(d.kind)}</span></td>
+    <td><span class="pill ${d.status === "succeeded" ? "blue" : "bad"}" title="${esc(d.message || "")}">${esc(d.status)}</span></td>
+    <td>${esc((d.migrations_applied || []).join(", ") || "–")}</td>
+    <td>${d.workflow_run_url && /^https:\/\/github\.com\//.test(d.workflow_run_url) ? `<a href="${esc(d.workflow_run_url)}" target="_blank" rel="noopener">log</a>` : "–"}</td>
+  </tr>`).join("");
+}
+
 $("refresh-batches").onclick = loadBatches;
 
 loadOverview().catch(showLogs);
 loadServices().catch(showLogs);
 loadRules().catch(showLogs).finally(loadBatches);
+loadDeployments();
 setInterval(() => loadServices().catch(() => {}), 15000);
 </script>
 </body>

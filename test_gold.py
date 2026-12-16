@@ -74,7 +74,7 @@ class GoldPostgresTest(unittest.TestCase):
         cls.conn.execute(
             "TRUNCATE bronze.authorization_records, audit.batch_publications, "
             "audit.batch_quality_results, audit.arrival_checks, audit.batch_reviews, "
-            "audit.batch_loads"
+            "audit.batch_reconciliation, audit.batch_loads"
         )
         cls.landing = TemporaryDirectory()
         cls.landing_dir = Path(cls.landing.name)
@@ -508,6 +508,219 @@ class GoldPostgresTest(unittest.TestCase):
             fields = [name for view in [main, *related] for _, name, _ in names[view]]
             self.assertEqual(len(fields), len(set(fields)), main)
         self.assertIn("event_batch_id", [name for _, name, _ in names["rpt_pipeline_events"]])
+
+    def test_extract_that_breaks_its_contract_never_replaces_the_published_one(self):
+        try:
+            import tableauhyperapi  # noqa: F401
+        except ImportError:
+            self.skipTest("tableauhyperapi is not installed")
+        import copy
+        import tempfile
+        from pathlib import Path
+
+        from extract_contract import ExtractContractError, check_file, load_contract
+        from tableau_extract import build_extract, previous_path
+
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "card_authorizations.hyper"
+            build_extract(self.conn, output)  # Validated against the versioned contract.
+            self.assertEqual(check_file(output), [])
+            published = output.read_bytes()
+
+            broken = copy.deepcopy(load_contract())
+            broken["tables"][0]["columns"][1]["name"] = "renamed_in_tableau"
+            with self.assertRaises(ExtractContractError) as raised:
+                build_extract(self.conn, output, broken)
+            self.assertIn("rpt_daily_report.renamed_in_tableau is missing", raised.exception.problems)
+            self.assertEqual(output.read_bytes(), published)
+            self.assertFalse(previous_path(output).exists())
+            self.assertEqual(list(Path(folder).glob(".building-*")), [])
+
+            build_extract(self.conn, output)
+            self.assertEqual(previous_path(output).read_bytes(), published)
+
+    def test_every_load_reconciles_from_manifest_to_gold(self):
+        from reconciliation import check_all
+
+        self.assertEqual(check_all(self.conn), [])
+
+    def test_reconciliation_is_recorded_per_layer(self):
+        from reconciliation import reconcile
+
+        batch = self.batches[REFERENCE_DATE]
+        load_id = self.loads[REFERENCE_DATE]
+        silver = reconcile(self.conn, "silver", batch["batch_id"], load_id,
+                           dag_id="test", dag_run_id="reconcile")
+        gold = reconcile(self.conn, "gold", batch["batch_id"], load_id,
+                         dag_id="test", dag_run_id="reconcile")
+        self.assertEqual([layer.stage for layer in silver + gold],
+                         ["manifest", "bronze", "silver_and_quarantine", "gold", "gold_daily"])
+        self.assertEqual({layer.authorization_count for layer in silver + gold},
+                         {batch["authorization_count"]})
+        self.assertEqual(len({layer.amount_cents for layer in silver[1:] + gold}), 1)
+        rows = self.query(
+            "SELECT checkpoint, stage, matches FROM audit.batch_reconciliation "
+            "WHERE batch_id = %s AND dag_run_id = 'reconcile' ORDER BY reconciliation_id",
+            (batch["batch_id"],),
+        )
+        self.assertEqual(rows, [
+            ("silver", "manifest", True), ("silver", "bronze", True),
+            ("silver", "silver_and_quarantine", True), ("gold", "gold", True),
+            ("gold", "gold_daily", True),
+        ])
+
+    def test_quarantined_batch_reconciles_through_quarantine(self):
+        from reconciliation import silver_layers
+
+        day = date(2027, 2, 9)
+        _, layers = silver_layers(self.conn, self.batches[day]["batch_id"], self.loads[day])
+        self.assertTrue(all(layer.matches for layer in layers))
+        self.assertEqual(layers[-1].row_count, self.batches[day]["row_count"])
+
+    def test_a_record_lost_between_layers_fails_the_reconciliation(self):
+        import psycopg
+
+        from reconciliation import ReconciliationError, reconcile
+
+        day = date(2027, 2, 2)
+        batch_id = self.batches[day]["batch_id"]
+        with self.assertRaises(psycopg.errors.QueryCanceled):  # Rolls the changes back.
+            with self.conn.transaction():
+                self.conn.execute(
+                    "DELETE FROM silver.authorizations WHERE batch_id = %s "
+                    "AND record_number = 1", (batch_id,))
+                with self.assertRaises(ReconciliationError) as raised:
+                    reconcile(self.conn, "silver", batch_id, self.loads[day],
+                              dag_id="test", dag_run_id="lost-record")
+                self.assertIn("silver_and_quarantine: rows", str(raised.exception))
+                with self.assertRaises(ReconciliationError) as raised:
+                    reconcile(self.conn, "gold", batch_id, self.loads[day],
+                              dag_id="test", dag_run_id="lost-record")
+                self.assertIn("gold: rows", str(raised.exception))
+                mismatched = self.query(
+                    "SELECT stage FROM audit.batch_reconciliation "
+                    "WHERE dag_run_id = 'lost-record' AND NOT matches ORDER BY stage")
+                self.assertEqual(mismatched, [("gold",), ("silver_and_quarantine",)])
+                raise psycopg.errors.QueryCanceled("roll back")
+
+    def test_extract_whose_totals_differ_from_gold_is_detected(self):
+        try:
+            from tableauhyperapi import Connection, HyperProcess, Telemetry
+        except ImportError:
+            self.skipTest("tableauhyperapi is not installed")
+        import psycopg
+        import tempfile
+
+        from reconciliation import extract_layer
+        from tableau_extract import build_extract
+
+        layers = []
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "card_authorizations.hyper"
+            build_extract(self.conn, output, on_reconciled=layers.append)
+            self.assertTrue(layers[0].matches, layers[0].difference)
+            published = len([d for d in self.batches if d not in (self.undecided, date(2027, 2, 9))])
+            self.assertEqual(layers[0].row_count, published)
+            with HyperProcess(Telemetry.DO_NOT_SEND_USAGE_DATA_TO_TABLEAU,
+                              parameters={"log_dir": folder}) as hyper, \
+                    Connection(hyper.endpoint, str(output)) as hyper_conn:
+                with self.assertRaises(psycopg.errors.QueryCanceled):
+                    with self.conn.transaction():
+                        self.conn.execute(
+                            "UPDATE gold.fct_daily_authorizations SET total_count = total_count + 1 "
+                            "WHERE reference_date = %s", (REFERENCE_DATE,))
+                        layer = extract_layer(self.conn, hyper_conn)
+                        raise psycopg.errors.QueryCanceled("roll back")
+        self.assertFalse(layer.matches)
+        self.assertIn(str(REFERENCE_DATE), layer.difference)
+
+    def test_alert_is_emailed_once_per_run_and_suppressed_in_a_backfill(self):
+        import psycopg
+
+        from publication import audit_and_alert, read_publication
+
+        outcome = read_publication(
+            self.conn, self.batches[REFERENCE_DATE]["batch_id"], self.loads[REFERENCE_DATE]
+        )
+        sent = []
+
+        def fail(notification):
+            raise OSError("SMTP down")
+
+        def status(run):
+            return self.query(
+                "SELECT alert_status, is_backfill FROM audit.batch_publications "
+                "WHERE dag_run_id = %s", (run,))
+
+        with self.assertRaises(psycopg.errors.QueryCanceled):  # Rolls the audit rows back.
+            with self.conn.transaction():
+                common = dict(dag_id="test", log=lambda line: None)
+                # A retried task finds its own row and never emails twice.
+                self.assertEqual(audit_and_alert(self.conn, outcome, sent.append,
+                                                 dag_run_id="regular", **common), "sent")
+                self.assertEqual(audit_and_alert(self.conn, outcome, sent.append,
+                                                 dag_run_id="regular", **common), "sent")
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(status("regular"), [("sent", False)])
+                # A failed email is audited as such.
+                self.assertEqual(audit_and_alert(self.conn, outcome, fail,
+                                                 dag_run_id="smtp-down", **common), "send_failed")
+                self.assertEqual(status("smtp-down"), [("send_failed", False)])
+                # A backfill keeps the alert on record without emailing it.
+                self.assertEqual(audit_and_alert(self.conn, outcome, sent.append, backfill=True,
+                                                 dag_run_id="backfill", **common), "suppressed")
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(status("backfill"), [("suppressed", True)])
+                event = self.query(
+                    "SELECT severity, detail FROM gold.rpt_pipeline_events "
+                    "WHERE dag_run_id = 'backfill'")
+                self.assertEqual(event[0][0], "warning")
+                self.assertIn("suppressed (backfill)", event[0][1])
+                with self.assertRaises(psycopg.errors.CheckViolation):
+                    with self.conn.transaction():
+                        self.conn.execute(
+                            "UPDATE audit.batch_publications SET is_backfill = false "
+                            "WHERE dag_run_id = 'backfill'")
+                raise psycopg.errors.QueryCanceled("roll back")
+
+    def test_trace_page_reads_a_batch_layer_by_layer(self):
+        import psycopg
+
+        from control_panel import trace
+        from control_panel.config import Settings
+
+        database = self.conn.execute("SELECT current_database()").fetchone()[0]
+        settings = Settings.from_env({"AUTH_DB_NAME": database})
+        reader = dict(
+            connector=lambda s: psycopg.connect(
+                TEST_DATABASE_URL, options="-c default_transaction_read_only=on"),
+            expected_database=database,
+        )
+        batch = self.batches[REFERENCE_DATE]
+        found = trace.batch_trace(settings, batch["batch_id"], **reader)
+        self.assertEqual([layer["stage"] for layer in found["layers"]],
+                         ["manifest", "bronze", "silver_and_quarantine", "gold", "gold_daily"])
+        self.assertTrue(all(layer["matches"] for layer in found["layers"]))
+        self.assertEqual({e["kind"] for e in found["events"]} >= {"load", "quality"}, True)
+
+        page = trace.layer_page(settings, batch["batch_id"], "silver", 1, **reader)
+        self.assertEqual((page["total"], len(page["rows"])), (batch["row_count"], trace.PAGE_SIZE))
+        self.assertEqual(page["rows"][0]["record_number"], trace.PAGE_SIZE + 1)
+        rejected = trace.layer_page(settings, self.batches[date(2027, 2, 9)]["batch_id"],
+                                    "quarantine", 0, **reader)
+        self.assertEqual(rejected["columns"][0]["name"], "quarantine_reasons")
+
+        steps = trace.column_lineage(settings, "gold", "brand", **reader)["steps"]
+        self.assertEqual([s["node"] for s in steps], [
+            "fct_authorizations", "authorizations", "int_authorization_records_checked",
+            "authorization_records"])
+        computed = trace.column_lineage(settings, "gold", "declined_count", **reader)["steps"]
+        self.assertTrue(computed[0]["computed_here"])
+        self.assertIn("declined", computed[0]["sql"])
+        with self.assertRaises(trace.NotFound):
+            trace.batch_trace(settings, "authorizations-1999-01-01", **reader)
+        with self.assertRaises(trace.NotFound):
+            trace.column_lineage(settings, "gold", "no_such_column", **reader)
 
     def test_publication_is_audited_and_the_alert_is_emailed_once(self):
         from publication import NotPublished, read_publication, record_publication

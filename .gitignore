@@ -16,3 +16,6 @@ bcb-discovery-evidence.json
 *.tds
 *.tdsx
 tableau/
+
+# Logs (the Hyper API writes hyperd.log next to the extract)
+*.log
