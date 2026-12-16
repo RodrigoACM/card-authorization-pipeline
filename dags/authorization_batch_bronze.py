@@ -29,7 +29,8 @@ batch ID and the SHA-256 of the landed bytes.
    reads the day's decline rate against the rule in effect on its reference
    date, and audits the publication in ``audit.batch_publications``. A decline
    rate above the threshold is published with an "Operational anomaly
-   published" email; it never blocks publication. Before the audit, Gold is
+   published" email (recorded as suppressed, not sent, when the run is a
+   backfill); it never blocks publication. Before the audit, Gold is
    reconciled with Silver; a mismatch fails the task.
 8. ``refresh_tableau_extract`` rebuilds the Tableau extract (one Hyper file
    with the report and pipeline-health views) at the end of every run,
@@ -104,6 +105,12 @@ previous published output remains available. Either answer is recorded in
             None,
             type=["null", "string"],
             description="Hash announced by the ingestion API. Leave empty for a manual reload.",
+        ),
+        "backfill": Param(
+            False,
+            type="boolean",
+            description="Reprocessing a day on purpose: a decline alert is recorded as "
+                        "suppressed instead of emailed again.",
         ),
     },
     doc_md=__doc__,
@@ -288,10 +295,7 @@ def authorization_batch_bronze():
         from bronze import code_revision
         from notifications import send_notification
         from pipeline_common import connection_settings
-        from publication import (
-            decline_alert_notification, publish_gold as run_publish, read_publication,
-            record_publication,
-        )
+        from publication import audit_and_alert, publish_gold as run_publish, read_publication
         from quality import DbtFailure, StaleLoad, dbt_environment
 
         context = get_current_context()
@@ -315,24 +319,19 @@ def authorization_batch_bronze():
                 )
             except ReconciliationError as error:
                 raise AirflowFailException(str(error)) from error
-            alert_status = "not_needed"
-            if outcome.is_decline_alert:
-                try:
-                    send_notification(decline_alert_notification(outcome))
-                    alert_status = "sent"
-                except Exception as error:  # Publication stands; the audit says so.
-                    print(f"Could not send the decline alert email: {error}")
-                    alert_status = "send_failed"
-            record_publication(
+            backfill = bool(context["params"].get("backfill"))
+            alert_status = audit_and_alert(
                 conn,
                 outcome,
-                alert_status=alert_status,
+                send_notification,
                 dag_id=DAG_ID,
                 dag_run_id=context["dag_run"].run_id,
                 revision=code_revision(REPOSITORY),
+                backfill=backfill,
             )
         print(
-            f"{outcome.batch_id}: published, decline_rate={outcome.decline_rate}, "
+            f"{outcome.batch_id}: published{' (backfill)' if backfill else ''}, "
+            f"decline_rate={outcome.decline_rate}, "
             f"threshold={outcome.decline_rate_threshold} ({outcome.decline_rule_version}), "
             f"alert={alert_status}"
         )

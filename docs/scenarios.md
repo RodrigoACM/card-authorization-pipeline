@@ -34,6 +34,13 @@ Two principles decide every row below:
 | The same file is sent again | The API and the panel replay it idempotently: same hash, same batch | — | Unchanged. |
 | A different file for a day already landed | Refused unless *replace the landed file* is ticked; the old file moves to `landing-replaced/` and the day reloads | — | Updated after the reload. |
 | The extract cannot be replaced (Tableau holds it open on Windows) | `refresh_tableau_extract` fails; the day is still published in Gold | — | Old extract until the workbook is closed and the task is cleared (or `bash ops/tableau-extract.sh`). |
+| A record is lost or added between layers | `build_silver` or `publish_gold` fails on the [reconciliation](reconciliation.md); a mismatch after Silver blocks the publication | "Permanent failure" | Unchanged. |
+| A Gold change breaks the extract's contract, or its totals differ from Gold | `refresh_tableau_extract` fails and the new file is discarded | "Permanent failure" | Last good extract (the one before it is `card_authorizations.previous.hyper`). |
+| The email server is down when a flagged day is published | The day is published; the alert is audited as `send_failed` | — | Flagged as usual. |
+| `publish_gold` is retried after the alert email went out | The retry finds the run's publication in the audit and sends nothing again | One alert | Unchanged. |
+| A reviewer answers a low-volume review twice | The second answer is refused (`ReviewNotPending`); the first decision stands | — | Unchanged. |
+| A day is reprocessed on purpose (`bash ops/reprocess.sh prod <start> [<end>]`, or `dev`) | A new run with `backfill = true` reloads the landed file, rebuilds, decides, and republishes; days run in order, stopping at the first failure | Decline alert recorded as `suppressed`, not sent; rejections and reviews still email | Updated; the alert stays on the report. |
+| A deployment fails | Recorded as `failed` in `audit.deployments`; the DAG stays paused if the code already changed | "Deployment failed" | Unchanged. |
 | Decline-rate rule changes | New version in `dbt/seeds/alert_rules.csv` (panel *Add version*), never on or before the latest landed day | — | Each day keeps the rule of its own date; the KPI shows the limit in effect. |
 
 ## Calendar situations on the report
