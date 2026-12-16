@@ -30,7 +30,7 @@ The page uses one visual language: blue for data and healthy services, orange fo
 
 ### Development only
 
-The panel refuses every write action unless `AUTH_DB_NAME` is `autorizacoes_dev` and `AUTH_PIPELINE_CONN_ID` is `authorization_pipeline_dev`, the connection the DAG uses. It never writes to PostgreSQL itself: a batch it sends reaches the database only through the DAG. It never connects to `autorizacoes_prod` or any other database. Production has its own services (`card-authorization-pipeline-prod.target`); see [local production environment](production.md).
+The panel refuses every write action unless `AUTH_DB_NAME` is `autorizacoes_dev` and `AUTH_PIPELINE_CONN_ID` is `authorization_pipeline_dev`, the connection the DAG uses. It never writes to PostgreSQL itself: a batch it sends reaches the database only through the DAG. It never connects to `autorizacoes_prod` or any other database. Production has its own services (`card-authorization-pipeline-prod.target`); see [local production environment](production.md). The deployment runner is a separate user service, `auth-actions-runner`, outside both targets; see [continuous deployment](deployment.md).
 
 The panel has no login, like the other local tools. It listens on 127.0.0.1 only, refuses requests whose `Host` is not `127.0.0.1` or `localhost`, and requires an `X-Control-Panel` header on every write, which a page on another site cannot send without a CORS preflight that the panel never answers.
 

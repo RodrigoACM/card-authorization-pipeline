@@ -1,0 +1,203 @@
+"""Deployment steps, with real Git repositories in temporary folders and fake
+Airflow, PostgreSQL, and systemd."""
+
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest import mock
+
+import deploy
+from deploy import DeployError, Deployment, Environment, pg_dump_command, plan_reinstall
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def commit(repo: Path, name: str, text: str) -> str:
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", name)
+    return git(repo, "rev-parse", "HEAD")
+
+
+class FakeAirflow:
+    def __init__(self, busy=None):
+        self.busy = list(busy or [])
+        self.paused_calls = []
+
+    def set_paused(self, paused):
+        self.paused_calls.append(paused)
+
+    def busy_runs(self):
+        return self.busy.pop(0) if self.busy else []
+
+
+class FakeConnection:
+    def __init__(self, store):
+        self.store = store
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        rows = []
+        if "schema_migrations" in sql:
+            rows = [(v,) for v in self.store["applied"]]
+        elif "to_regclass" in sql:
+            rows = [("audit.deployments",)]
+        elif sql.strip().startswith("INSERT"):
+            self.store["records"].append(params)
+        return Rows(rows)
+
+
+class Rows(list):
+    def fetchone(self):
+        return self[0] if self else None
+
+    def fetchall(self):
+        return list(self)
+
+
+class DeploymentTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.source = root / "source"
+        self.source.mkdir()
+        git(self.source, "init", "-q", "-b", "develop")
+        self.first = commit(self.source, "sql/migrations/001_base.sql", "-- base")
+        self.target = root / "target"
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.source), str(self.target)],
+                       check=True)
+        self.env_file = root / "pipeline.env"
+        self.env_file.write_text("AUTH_DB_HOST=127.0.0.1\nAIRFLOW_HOME=/tmp/airflow\n")
+        self.enterContext(mock.patch.object(deploy, "STATE_DIR", root / "state"))
+        self.enterContext(mock.patch.object(deploy, "BACKUP_DIR", root / "backups"))
+        self.commands = []
+        self.store = {"applied": ["001_base"], "records": []}
+        self.notified = []
+        self.healthy = True
+
+    def environment(self, name="dev", backup=False):
+        return Environment(name=name, repo=self.target, branch="develop", env_file=self.env_file,
+                           target=f"{name}.target", database=f"autorizacoes_{name}",
+                           dbt_target=name, health_urls=("http://127.0.0.1:1/health",),
+                           backup_before_migrations=backup)
+
+    def fake_run(self, args, **kwargs):
+        if args[0] == "git":
+            return subprocess.run(args, capture_output=True, text=True)
+        self.commands.append(args)
+        if args[0] == "psql":
+            return subprocess.CompletedProcess(args, 0, "180004\n", "")
+        if args[-1] == "--version":
+            return subprocess.CompletedProcess(args, 0, "pg_dump (PostgreSQL) 18.4\n", "")
+        if args[0] == "pg_dump":
+            kwargs["stdout"].write(b"dump")
+            return subprocess.CompletedProcess(args, 0, None, b"")
+        if any(str(a).endswith("migrate.py") for a in args):
+            self.store["applied"] = deploy.migrations_in(self.target)
+        if "list-import-errors" in args:
+            return subprocess.CompletedProcess(args, 0, "[]", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def deployment(self, sha, airflow=None, **overrides):
+        return Deployment(
+            environment=overrides.pop("environment", self.environment()), sha=sha,
+            source=self.source, run=self.fake_run, airflow=airflow or FakeAirflow(),
+            connect=lambda: FakeConnection(self.store), probe=lambda url: self.healthy,
+            notify=lambda *args: self.notified.append(args), sleep=lambda s: None,
+            clock=iter(range(0, 100000, 10)).__next__, log=lambda line: None, **overrides,
+        )
+
+    def test_fast_forwards_restarts_checks_and_records(self):
+        new = commit(self.source, "dags/new.py", "x = 1")
+        airflow = FakeAirflow(busy=[["run-1"], []])
+        self.deployment(new, airflow).execute()
+        self.assertEqual(git(self.target, "rev-parse", "HEAD"), new)
+        self.assertEqual(airflow.paused_calls, [True, False])
+        self.assertIn(["systemctl", "--user", "restart", "dev.target"], self.commands)
+        self.assertEqual(self.store["records"][-1][4], "succeeded")
+        self.assertEqual(self.store["records"][-1][2], self.first)
+        self.assertEqual(self.notified, [])
+
+    def test_production_backs_up_before_applying_a_migration(self):
+        new = commit(self.source, "sql/migrations/002_more.sql", "-- more")
+        self.deployment(new, environment=self.environment("prod", backup=True)).execute()
+        dump = next(i for i, c in enumerate(self.commands) if c[0] == "pg_dump" and "-Fc" in c)
+        migrate = next(i for i, c in enumerate(self.commands)
+                       if any(str(a).endswith("migrate.py") for a in c))
+        self.assertLess(dump, migrate)
+        record = self.store["records"][-1]
+        self.assertEqual(record[5], ["002_more"])
+        self.assertTrue(record[6].endswith(".dump"))
+
+    def test_busy_pipeline_times_out_without_changing_code(self):
+        new = commit(self.source, "dags/new.py", "x = 1")
+        airflow = FakeAirflow(busy=[["run-1"]] * 1000)
+        with self.assertRaisesRegex(DeployError, "still busy"):
+            self.deployment(new, airflow, quiet_timeout=60).execute()
+        self.assertEqual(git(self.target, "rev-parse", "HEAD"), self.first)
+        self.assertEqual(airflow.paused_calls, [True, False])
+        self.assertEqual(self.store["records"][-1][4], "failed")
+        self.assertEqual(len(self.notified), 1)
+
+    def test_unhealthy_services_keep_the_dag_paused(self):
+        new = commit(self.source, "dags/new.py", "x = 1")
+        self.healthy = False
+        airflow = FakeAirflow()
+        with self.assertRaisesRegex(DeployError, "Not healthy"):
+            self.deployment(new, airflow, health_timeout=30).execute()
+        self.assertEqual(airflow.paused_calls, [True])
+        self.assertIn("stays paused", self.store["records"][-1][8])
+
+    def test_refuses_a_clone_on_another_branch_before_pausing(self):
+        new = commit(self.source, "dags/new.py", "x = 1")
+        git(self.target, "switch", "-q", "-c", "experiment")
+        airflow = FakeAirflow()
+        with self.assertRaisesRegex(DeployError, "not develop"):
+            self.deployment(new, airflow).execute()
+        self.assertEqual(airflow.paused_calls, [])
+
+    def test_refuses_local_changes(self):
+        new = commit(self.source, "dags/new.py", "x = 1")
+        (self.target / "sql" / "migrations" / "001_base.sql").write_text("-- edited")
+        with self.assertRaisesRegex(DeployError, "local changes"):
+            self.deployment(new).execute()
+
+    def test_refuses_a_commit_that_is_not_a_fast_forward(self):
+        commit(self.target, "local.txt", "local")
+        new = commit(self.source, "dags/new.py", "x = 1")
+        with self.assertRaisesRegex(DeployError, "not a fast-forward"):
+            self.deployment(new).execute()
+
+
+class PlanTest(unittest.TestCase):
+    def test_only_what_changed_is_reinstalled(self):
+        self.assertEqual(plan_reinstall(["dags/a.py"]), dict.fromkeys(
+            ("python", "dbt_env", "units", "dbt_models", "extract"), False))
+        plan = plan_reinstall(["requirements.txt", "dbt/models/gold/x.sql", "ops/systemd-prod/a"])
+        self.assertTrue(plan["python"] and plan["dbt_models"] and plan["extract"] and plan["units"])
+        self.assertFalse(plan["dbt_env"])
+
+
+class PgDumpTest(unittest.TestCase):
+    def test_refuses_a_pg_dump_older_than_the_server(self):
+        def run(args, **kwargs):
+            if args[0] == "psql":
+                return subprocess.CompletedProcess(args, 0, "180004\n", "")
+            return subprocess.CompletedProcess(args, 0, "pg_dump (PostgreSQL) 16.9\n", "")
+        with mock.patch.object(Path, "glob", return_value=[]):
+            with self.assertRaisesRegex(DeployError, "No pg_dump 18"):
+                pg_dump_command(run, {}, "autorizacoes_prod")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -62,10 +62,7 @@ The load stops at the first error. Running it again continues: applied migration
 
 ## Releases
 
-A release to production is the promotion pull request from `develop` to `main`. After it merges:
-
-1. `prod.sh update` brings the clone to the new `main` and restarts the services. It lists the migrations that `autorizacoes_prod` does not have yet and never applies them.
-2. With the owner's authorization, apply them: `~/.venvs/airflow/bin/python migrate.py --database-url "postgresql://postgres@127.0.0.1:5432/autorizacoes_prod" --expect-database autorizacoes_prod`, from `Pipeline-prod`.
+A release to production is the promotion pull request from `develop` to `main`. Its merge deploys production by itself, migrations included, after a database backup: see [continuous deployment](deployment.md). `prod.sh update` remains for updating by hand; it lists pending migrations and never applies them.
 
 ## Stop or remove
 
