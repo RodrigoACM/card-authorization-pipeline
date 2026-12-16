@@ -5,7 +5,7 @@ http://127.0.0.1:8090/release follows one change from its pull request to produc
 | Stage | Done when | Source |
 | --- | --- | --- |
 | Pull request | opened into `develop` | GitHub: pull requests |
-| CI checks | every check run of its head commit passed | GitHub: check runs |
+| CI checks | every job of its pull-request workflow runs passed | GitHub: Actions runs and jobs |
 | Merge into develop | merged | GitHub: pull requests |
 | Deploy development | `deploy.py` finished on the merge commit | progress file, else the Deploy workflow run |
 | Promotion PR | a `develop` → `main` pull request carries the change | GitHub: pull requests |
@@ -31,7 +31,7 @@ The repository is private, so the GitHub stages need a token. Without one, the p
 
 1. On GitHub: *Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token*.
 2. Repository access: *Only select repositories* → `card-authorization-pipeline`.
-3. Repository permissions, all **Read-only**: *Actions*, *Checks*, *Contents*, *Metadata*, *Pull requests*.
+3. Repository permissions, all **Read-only**: *Actions*, *Contents*, *Metadata*, *Pull requests* (fine-grained tokens have no *Checks* permission, so CI is read from the Actions runs).
 4. Save it in WSL, outside Git (paste it at the prompt; it is not echoed or kept in the shell history):
 
    ```bash

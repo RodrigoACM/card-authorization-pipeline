@@ -480,7 +480,8 @@ def github_routes(merged=True, promoted=True):
                  "user": {"login": "dev"}}
     older = dict(promotion, number=63, created_at="2026-12-15T10:00:00Z",
                  merged_at="2026-12-15T10:01:00Z", merge_commit_sha="p0")
-    checks = {"check_runs": [
+    pr_runs = {"workflow_runs": [{"id": 5}]}
+    pr_jobs = {"jobs": [
         {"name": "Tests on ubuntu-latest", "status": "completed", "conclusion": "success"},
         {"name": "Deploy development", "status": "in_progress", "conclusion": None},
     ]}
@@ -492,7 +493,7 @@ def github_routes(merged=True, promoted=True):
     return {
         "pulls?base=develop": [pr],
         "pulls?base=main": ([promotion, older] if promoted else [older]),
-        "commits/h1/check-runs": checks, "commits/m1/check-runs": checks,
+        "actions/runs?head_sha": pr_runs, "actions/runs/5/jobs": pr_jobs,
         "actions/workflows/deploy.yml/runs": run, "actions/runs/9/jobs": jobs,
         "releases": [{"tag_name": "prod-2026.12.16-9", "html_url": "https://github.test/r",
                       "target_commitish": "p1"}],
