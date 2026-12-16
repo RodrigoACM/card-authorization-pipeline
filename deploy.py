@@ -97,6 +97,10 @@ class DeployError(RuntimeError):
     """A step failed; the message says which and what to do."""
 
 
+class Superseded(Exception):
+    """A newer commit than this one is already deployed."""
+
+
 def read_env_file(path: Path) -> dict[str, str]:
     values = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -223,9 +227,14 @@ class Deployment:
         fetched = self.git("rev-parse", "FETCH_HEAD")
         if fetched != self.sha:
             raise DeployError(f"The runner checkout is at {fetched[:12]}, not {self.sha[:12]}.")
-        ancestor = self.run(["git", "-C", str(self.environment.repo), "merge-base",
-                             "--is-ancestor", self.previous, self.sha], capture_output=True, text=True)
-        if ancestor.returncode != 0:
+        def is_ancestor(older: str, newer: str) -> bool:
+            return self.run(["git", "-C", str(self.environment.repo), "merge-base", "--is-ancestor",
+                             older, newer], capture_output=True, text=True).returncode == 0
+
+        if self.sha != self.previous and is_ancestor(self.sha, self.previous):
+            raise Superseded(f"{self.previous[:12]}, newer than {self.sha[:12]}, is already "
+                             "deployed; nothing to do.")
+        if not is_ancestor(self.previous, self.sha):
             raise DeployError(f"{self.sha[:12]} does not descend from the deployed "
                               f"{self.previous[:12]}: not a fast-forward.")
         self.log(f"Deployed now: {self.previous[:12]}; deploying {self.sha[:12]}.")
@@ -340,10 +349,7 @@ class Deployment:
         self.log("Services healthy.")
         errors = self.sh(str(HOME / ".venvs" / "airflow" / "bin" / "airflow"), "dags",
                          "list-import-errors", "-o", "json", env=env)
-        try:
-            found = json.loads(errors) if errors else []
-        except ValueError:
-            found = [] if "no data" in errors.lower() else [errors]
+        found = import_errors(errors)
         if found:
             raise DeployError(f"DAG import errors: {str(found)[:1500]}")
         self.log("DAGs import without errors.")
@@ -383,6 +389,11 @@ class Deployment:
                 self.restart_and_check(env)
                 self.airflow.set_paused(False)
                 self.paused = False
+            except Superseded as skipped:
+                # A queued job of an older merge, after a newer one already
+                # reached the clone: deploying it would roll the code back.
+                self.log(str(skipped))
+                return
             except Exception as error:
                 message = str(error)
                 if self.paused and not self.code_changed:
@@ -417,6 +428,22 @@ class Deployment:
             except BlockingIOError:
                 raise DeployError(f"Another {self.environment.name} deployment is running.") from None
             yield
+
+
+def import_errors(output: str) -> list:
+    """The JSON list of `airflow dags list-import-errors -o json`, whose stdout
+    also carries Airflow's own warnings before it."""
+    if "no data" in output.lower() and "[" not in output:
+        return []
+    lines = output.splitlines()
+    for start in range(len(lines) - 1, -1, -1):
+        if lines[start].lstrip().startswith(("[", "{")):
+            try:
+                found = json.loads("\n".join(lines[start:]))
+            except ValueError:
+                continue
+            return found if isinstance(found, list) else [found]
+    return [output] if output.strip() else []
 
 
 def pg_dump_command(run, env: dict[str, str], database: str) -> list[str]:
