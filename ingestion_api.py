@@ -45,7 +45,7 @@ ALLOWED_HOSTS = {"127.0.0.1", "localhost", "testserver"}
 
 def create_app(landing_dir: Path, notifier: BatchNotifier | None = None) -> FastAPI:
     notifier = notifier or DisabledNotifier()
-    app = FastAPI(title="Card Authorization Ingestion", version="1.1", docs_url=None)
+    app = FastAPI(title="Card Authorization Ingestion", version="1.2", docs_url=None)
 
     @app.middleware("http")
     async def loopback_hosts_only(request: Request, call_next):
