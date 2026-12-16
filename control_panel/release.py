@@ -5,7 +5,7 @@ Two sources, both read only:
 * GitHub's REST API, for the pull requests, their checks, the Deploy workflow
   runs, the release tag, and whether the branch was deleted. The repository is
   private, so the panel needs a fine-grained token with read access only
-  (Actions, Checks, Contents, Metadata, Pull requests), kept outside Git in
+  (Actions, Contents, Metadata, Pull requests), kept outside Git in
   ``~/.config/card-authorization-pipeline/github-readonly.token``. Responses
   are cached by ETag, and a 304 answer does not count against the rate limit.
 * The progress files ``deploy.py`` writes while it deploys
@@ -96,7 +96,7 @@ class GitHub:
                 return None
             elif error.code in (401, 403):
                 raise GitHubUnavailable(
-                    f"GitHub refused the token ({error.code}). It needs read access to Actions, Checks, "
+                    f"GitHub refused the token ({error.code}). It needs read access to Actions, "
                     "Contents, Metadata, and Pull requests of this repository.") from None
             else:
                 raise GitHubUnavailable(f"GitHub answered {error.code} for {path}.") from None
@@ -152,13 +152,21 @@ def _pull(pr: dict) -> dict:
 
 
 def _checks(github: GitHub, sha: str) -> dict:
-    body = github.get(f"commits/{sha}/check-runs", per_page=50) or {}
-    runs = [
-        {"name": run["name"], "status": run["status"], "conclusion": run.get("conclusion"),
-         "url": run.get("html_url"), "started_at": run.get("started_at"),
-         "completed_at": run.get("completed_at")}
-        for run in body.get("check_runs", []) if run["name"] not in DEPLOY_CHECKS
-    ]
+    """The CI jobs of a commit, from the pull-request workflow runs (Actions API).
+
+    Fine-grained tokens have no Checks permission, so the check-runs endpoint
+    is out of reach; each Actions job is the check of the same name.
+    """
+    body = github.get("actions/runs", head_sha=sha, event="pull_request", per_page=20) or {}
+    runs = []
+    for run in body.get("workflow_runs", []):
+        jobs = (github.get(f"actions/runs/{run['id']}/jobs", per_page=50) or {}).get("jobs", [])
+        runs += [
+            {"name": job["name"], "status": job["status"], "conclusion": job.get("conclusion"),
+             "url": job.get("html_url"), "started_at": job.get("started_at"),
+             "completed_at": job.get("completed_at")}
+            for job in jobs if job["name"] not in DEPLOY_CHECKS
+        ]
     runs.sort(key=lambda run: run["name"])
     return {"status": _combined(runs), "runs": runs}
 
