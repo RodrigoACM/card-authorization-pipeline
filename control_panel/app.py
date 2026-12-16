@@ -105,18 +105,23 @@ def create_app(settings: Settings | None = None, services: ServiceManager | None
                 {"label": "dbt docs and lineage", "url": "http://127.0.0.1:8081"},
                 {"label": "Mailpit test inbox", "url": "http://127.0.0.1:8025"},
                 {"label": "Ingestion API docs", "url": "http://127.0.0.1:8000/docs"},
-                {"label": "Tableau", "url": settings.tableau_url},
+                {"label": "Tableau: Daily report", "url": settings.tableau_url,
+                 "workbook": "daily"},
+                {"label": "Tableau: Pipeline health", "url": settings.tableau_url,
+                 "workbook": "health"},
             ],
         }
 
     @app.get("/api/tableau")
     def tableau_status():
-        return tableau.status(settings.tableau_workbook, settings.tableau_extract)
+        return tableau.status(settings.tableau_workbooks, settings.tableau_extract)
 
     @app.post("/api/tableau/open", dependencies=write)
-    def tableau_open():
+    def tableau_open(workbook: str = "daily"):
+        if workbook not in settings.tableau_workbooks:
+            raise HTTPException(status_code=404, detail=f"Unknown workbook: {workbook}")
         try:
-            return {"opened": open_workbook(settings.tableau_workbook)}
+            return {"opened": open_workbook(settings.tableau_workbooks[workbook])}
         except tableau.TableauUnavailable as error:
             raise HTTPException(status_code=502, detail=str(error)) from None
 
