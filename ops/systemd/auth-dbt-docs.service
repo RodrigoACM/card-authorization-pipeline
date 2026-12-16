@@ -8,11 +8,13 @@ StartLimitBurst=10
 EnvironmentFile=%h/.config/card-authorization-pipeline/pipeline.env
 WorkingDirectory=@REPO_DIR@/dbt
 # Regenerates the docs on every start, so a restart picks up model changes.
-# It only reads the database catalog. The leading "-" keeps serving the last
+# It only reads the database catalog. The docs live in dbt/target-docs, so
+# they never overwrite the run_results.json of the last dbt build in
+# dbt/target, which the Trace page reads. The leading "-" keeps serving the last
 # generated docs if PostgreSQL is not up yet.
-ExecStartPre=-%h/.venvs/dbt/bin/dbt docs generate --project-dir @REPO_DIR@/dbt --profiles-dir @REPO_DIR@/dbt
-ExecStart=%h/.venvs/dbt/bin/dbt docs serve --project-dir @REPO_DIR@/dbt --profiles-dir @REPO_DIR@/dbt --host 127.0.0.1 --port 8081 --no-browser
-# Adds the pipeline favicon once serve has copied its page into dbt/target.
+ExecStartPre=-%h/.venvs/dbt/bin/dbt docs generate --project-dir @REPO_DIR@/dbt --profiles-dir @REPO_DIR@/dbt --target-path target-docs
+ExecStart=%h/.venvs/dbt/bin/dbt docs serve --project-dir @REPO_DIR@/dbt --profiles-dir @REPO_DIR@/dbt --target-path target-docs --host 127.0.0.1 --port 8081 --no-browser
+# Adds the pipeline favicon once serve has copied its page into dbt/target-docs.
 ExecStartPost=-/usr/bin/env bash @REPO_DIR@/ops/dbt-docs-favicon.sh
 TimeoutStartSec=300
 Restart=on-failure

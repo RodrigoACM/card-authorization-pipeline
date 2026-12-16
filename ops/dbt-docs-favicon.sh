@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Give the served dbt docs page the pipeline's tab icon.
 #
-# `dbt docs serve` copies dbt's bundled index.html into dbt/target/ (ignored by
+# `dbt docs serve` copies dbt's bundled index.html into dbt/target-docs/ (ignored by
 # Git) as it starts, and that page's favicon link points at an asset missing
 # from the bundle. The unit runs this script right after starting the server:
 # it waits for that copy, then points the link at our icon. Any failure leaves
 # the docs exactly as dbt serves them.
 set -u
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TARGET="$REPO_DIR/dbt/target"
+TARGET="$REPO_DIR/dbt/target-docs"
 mkdir -p "$TARGET" || exit 0
 marker="$(mktemp)"
 trap 'rm -f "$marker"' EXIT
