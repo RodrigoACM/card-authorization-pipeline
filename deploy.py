@@ -21,6 +21,11 @@ Steps, each logged:
 7. Restart the services, check their health and the DAG imports.
 8. Unpause the DAG and record the deployment in ``audit.deployments``.
 
+With ``--rollback`` (workflow ``rollback.yml``, started by hand) the commit
+must be an earlier one of the clone's own history, and none of the migrations
+already applied may be missing from it: migrations only go forward. The clone
+is reset to it and the same steps follow.
+
 A failure records the deployment as failed and emails the test inbox. If it
 happened after the code changed, the DAG stays paused until a deployment
 succeeds, so no batch runs on a half-updated stack.
@@ -183,6 +188,7 @@ class Deployment:
     sha: str
     source: Path
     run_url: str | None = None
+    rollback: bool = False
     run: Callable = subprocess.run
     airflow: Airflow | None = None
     connect: Callable | None = None
@@ -223,6 +229,9 @@ class Deployment:
         if self.git("status", "--porcelain", "--untracked-files=no"):
             raise DeployError("The clone has local changes to tracked files. Commit or discard them.")
         self.previous = self.git("rev-parse", "HEAD")
+        if self.rollback:
+            self.check_rollback()
+            return
         self.git("fetch", "--quiet", str(self.source), "HEAD")
         fetched = self.git("rev-parse", "FETCH_HEAD")
         if fetched != self.sha:
@@ -239,6 +248,27 @@ class Deployment:
                               f"{self.previous[:12]}: not a fast-forward.")
         self.log(f"Deployed now: {self.previous[:12]}; deploying {self.sha[:12]}.")
 
+    def check_rollback(self) -> None:
+        """An older commit of the clone's own history, with no migration it lacks."""
+        known = self.run(["git", "-C", str(self.environment.repo), "cat-file", "-e",
+                          f"{self.sha}^{{commit}}"], capture_output=True, text=True)
+        older = self.run(["git", "-C", str(self.environment.repo), "merge-base", "--is-ancestor",
+                          self.sha, self.previous], capture_output=True, text=True)
+        if known.returncode != 0 or older.returncode != 0 or self.sha == self.previous:
+            raise DeployError(f"{self.sha[:12]} is not an earlier commit of the deployed "
+                              f"{self.previous[:12]}; a rollback only goes back.")
+        listed = self.git("ls-tree", "--name-only", self.sha, "sql/migrations/").splitlines()
+        target = {Path(name).stem for name in listed if name.endswith(".sql")}
+        with self.connect() as conn:
+            applied = {row[0] for row in conn.execute("SELECT version FROM public.schema_migrations")}
+        newer = sorted(applied - target)
+        if newer:
+            raise DeployError(
+                f"{self.sha[:12]} predates migrations already applied to "
+                f"{self.environment.database}: {', '.join(newer)}. Migrations only go forward; "
+                "revert the change in a new pull request instead (docs/rollback.md).")
+        self.log(f"Deployed now: {self.previous[:12]}; rolling back to {self.sha[:12]}.")
+
     def quiesce(self) -> None:
         self.step(f"Pause {DAG_ID} and wait for running tasks")
         self.airflow.set_paused(True)
@@ -254,8 +284,13 @@ class Deployment:
     def update_code(self) -> list[str]:
         self.step("Update the code")
         changed = self.git("diff", "--name-only", self.previous, self.sha).splitlines()
-        self.git("merge", "--quiet", "--ff-only", self.sha)
-        self.git("update-ref", f"refs/remotes/origin/{self.environment.branch}", self.sha)
+        if self.rollback:
+            # The branch points back at the older commit; the next merge
+            # fast-forwards from it as usual.
+            self.git("reset", "--quiet", "--hard", self.sha)
+        else:
+            self.git("merge", "--quiet", "--ff-only", self.sha)
+            self.git("update-ref", f"refs/remotes/origin/{self.environment.branch}", self.sha)
         self.code_changed = self.previous != self.sha
         self.log(f"{len(changed)} file(s) changed.")
         return changed
@@ -361,15 +396,23 @@ class Deployment:
                 if not exists:
                     self.log("audit.deployments does not exist yet; result only in the workflow log.")
                     return
+                has_kind = conn.execute(
+                    "SELECT 1 FROM information_schema.columns WHERE table_schema = 'audit' "
+                    "AND table_name = 'deployments' AND column_name = 'kind'").fetchone()
+                kind = "rollback" if self.rollback else "deploy"
+                if has_kind is None and self.rollback:
+                    message = f"Rollback. {message or ''}".strip()
                 conn.execute(
-                    """
+                    f"""
                     INSERT INTO audit.deployments (
                         environment, commit_sha, previous_sha, branch, status,
                         migrations_applied, backup_file, workflow_run_url, message, finished_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+                        {", kind" if has_kind else ""}
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now(){", %s" if has_kind else ""})
                     """,
                     (self.environment.name, self.sha, self.previous, self.environment.branch, status,
-                     self.applied, self.backup_file, self.run_url, message),
+                     self.applied, self.backup_file, self.run_url, message)
+                    + ((kind,) if has_kind else ()),
                 )
         except Exception as error:  # Recording must never hide the deployment's own outcome.
             self.log(f"Could not record the deployment: {error}")
@@ -529,6 +572,8 @@ def main(argv=None) -> int:
     parser.add_argument("--sha", required=True)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--run-url")
+    parser.add_argument("--rollback", action="store_true",
+                        help="go back to an earlier commit of the clone (rollback.yml)")
     args = parser.parse_args(argv)
 
     environment = environments()[args.environment]
@@ -544,6 +589,7 @@ def main(argv=None) -> int:
 
     deployment = Deployment(
         environment=environment, sha=args.sha, source=args.source.resolve(), run_url=args.run_url,
+        rollback=args.rollback,
         airflow=Airflow.from_env(values), connect=connect, probe=http_ok, notify=email_failure,
         log=lambda line: print(line, flush=True),
     )

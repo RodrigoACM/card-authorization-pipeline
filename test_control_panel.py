@@ -12,7 +12,7 @@ from control_panel import rules, tableau
 from control_panel.app import create_app
 from control_panel.batches import BatchSender, render_batch
 from control_panel.config import REPOSITORY, Settings, TargetNotAllowed
-from control_panel.recent import build_query, recent_batches
+from control_panel.recent import build_query, recent_batches, recent_deployments
 from control_panel.services import ServiceManager
 from generator import generate_batch, write_batch
 
@@ -230,6 +230,8 @@ class RecentBatchesTest(unittest.TestCase):
             prod = make_settings(Path(root), AUTH_DB_NAME="autorizacoes_prod")
             with self.assertRaises(TargetNotAllowed):
                 recent_batches(prod, connector=lambda settings: self.fail("connected"))
+            with self.assertRaises(TargetNotAllowed):
+                recent_deployments(prod, connector=lambda settings: self.fail("connected"))
 
 
 class PanelAppTest(PanelTestCase):
@@ -244,6 +246,7 @@ class PanelAppTest(PanelTestCase):
             sender=BatchSender(self.settings, post=self.post),
             recent_reader=lambda settings: [{"batch_id": "authorizations-2026-12-31"}],
             open_workbook=self.fake_open,
+            deployments_reader=lambda settings: [{"commit_sha": "a" * 40, "kind": "deploy"}],
         )
         self.client = self.enterContext(TestClient(app))
         self.headers = {"X-Control-Panel": "1"}
@@ -268,6 +271,7 @@ class PanelAppTest(PanelTestCase):
         self.assertEqual(len(self.client.get("/api/services").json()), 5)
         self.assertEqual(self.client.get("/api/batches/recent").json()[0]["batch_id"],
                          "authorizations-2026-12-31")
+        self.assertEqual(self.client.get("/api/deployments").json()[0]["kind"], "deploy")
         rule_view = self.client.get("/api/rules", params={"on": "2027-02-15"}).json()
         self.assertEqual(rule_view["rule_in_effect"]["rule_version"], "decline_rate_v2")
 
