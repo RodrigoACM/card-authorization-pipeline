@@ -28,7 +28,7 @@ class Settings:
     db_user: str
     github_url: str
     tableau_url: str | None
-    tableau_workbook: Path
+    tableau_workbooks: dict[str, Path]
     tableau_extract: Path
 
     @classmethod
@@ -47,10 +47,16 @@ class Settings:
                 "AUTH_GITHUB_URL", "https://github.com/RodrigoACM/card-authorization-pipeline"
             ),
             tableau_url=environ.get("AUTH_TABLEAU_URL") or None,
-            tableau_workbook=Path(environ.get(
-                "AUTH_TABLEAU_WORKBOOK",
-                str(repository / "tableau" / "card-authorizations-daily-themes.twb"),
-            )),
+            tableau_workbooks={
+                "daily": Path(environ.get(
+                    "AUTH_TABLEAU_WORKBOOK",
+                    str(repository / "tableau" / "card-authorizations-daily-themes.twb"),
+                )),
+                "health": Path(environ.get(
+                    "AUTH_TABLEAU_HEALTH_WORKBOOK",
+                    str(repository / "tableau" / "card-authorizations-health.twb"),
+                )),
+            },
             tableau_extract=Path(environ.get(
                 "AUTH_TABLEAU_EXTRACT",
                 str(repository / "tableau" / "data" / "card_authorizations.hyper"),

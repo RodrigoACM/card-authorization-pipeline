@@ -2,11 +2,16 @@
 
 Tableau Desktop runs on Windows and the panel in WSL, so "open" hands the
 workbook to Windows (`cmd.exe /c start`), which opens it in Tableau.
+The panel runs as a systemd user service, whose PATH has no Windows folders,
+so cmd.exe is called by its full path when it is not on PATH.
 """
 
 from datetime import datetime
 from pathlib import Path
+import shutil
 import subprocess
+
+WINDOWS_CMD = "/mnt/c/Windows/System32/cmd.exe"
 
 
 class TableauUnavailable(RuntimeError):
@@ -20,11 +25,16 @@ def _file(path: Path) -> dict:
     return {"path": str(path), "exists": True, "modified_at": modified.isoformat(timespec="seconds")}
 
 
-def status(workbook: Path, extract: Path) -> dict:
-    return {"workbook": _file(workbook), "extract": _file(extract)}
+def status(workbooks: dict[str, Path], extract: Path) -> dict:
+    return {"workbooks": {name: _file(path) for name, path in workbooks.items()},
+            "extract": _file(extract)}
 
 
-def open_workbook(workbook: Path, run=subprocess.run) -> str:
+def cmd_exe() -> str:
+    return shutil.which("cmd.exe") or WINDOWS_CMD
+
+
+def open_workbook(workbook: Path, run=subprocess.run, cmd: str | None = None) -> str:
     """Open the workbook in Tableau on Windows; return its Windows path."""
     if not workbook.is_file():
         raise TableauUnavailable(f"Workbook not found: {workbook}")
@@ -32,7 +42,7 @@ def open_workbook(workbook: Path, run=subprocess.run) -> str:
         windows_path = run(["wslpath", "-w", str(workbook)], capture_output=True, text=True,
                            check=True, timeout=10).stdout.strip()
         # The empty "" is start's window title, so a quoted path is not taken for it.
-        run(["cmd.exe", "/c", "start", "", windows_path], capture_output=True, text=True,
+        run([cmd or cmd_exe(), "/c", "start", "", windows_path], capture_output=True, text=True,
             check=True, timeout=20, cwd="/mnt/c")
     except (OSError, subprocess.SubprocessError) as error:
         raise TableauUnavailable(

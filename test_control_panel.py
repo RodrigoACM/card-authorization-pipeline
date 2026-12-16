@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -319,16 +320,26 @@ class PanelAppTest(PanelTestCase):
 
     def test_tableau_status_and_open(self):
         state = self.client.get("/api/tableau").json()
-        self.assertFalse(state["workbook"]["exists"])
+        self.assertEqual(set(state["workbooks"]), {"daily", "health"})
+        self.assertFalse(state["workbooks"]["daily"]["exists"])
         self.assertEqual(self.client.post("/api/tableau/open", headers=self.headers).status_code, 502)
-        workbook = self.root / "tableau" / "card-authorizations-daily-themes.twb"
-        workbook.parent.mkdir()
-        workbook.write_text("<workbook />")
-        self.assertTrue(self.client.get("/api/tableau").json()["workbook"]["exists"])
+        daily = self.root / "tableau" / "card-authorizations-daily-themes.twb"
+        health = self.root / "tableau" / "card-authorizations-health.twb"
+        daily.parent.mkdir()
+        daily.write_text("<workbook />")
+        health.write_text("<workbook />")
+        workbooks = self.client.get("/api/tableau").json()["workbooks"]
+        self.assertTrue(workbooks["daily"]["exists"] and workbooks["health"]["exists"])
         self.assertEqual(self.client.post("/api/tableau/open").status_code, 403)
         response = self.client.post("/api/tableau/open", headers=self.headers)
         self.assertEqual(response.json(), {"opened": "C:\\workbook.twb"})
-        self.assertEqual(self.opened, [workbook])
+        self.client.post("/api/tableau/open?workbook=health", headers=self.headers)
+        self.assertEqual(self.opened, [daily, health])
+        self.assertEqual(self.client.post("/api/tableau/open?workbook=../x",
+                                          headers=self.headers).status_code, 404)
+        links = [l for l in self.client.get("/api/overview").json()["links"] if "workbook" in l]
+        self.assertEqual([l["label"] for l in links],
+                         ["Tableau: Daily report", "Tableau: Pipeline health"])
 
     def test_open_workbook_hands_it_to_windows(self):
         calls = []
@@ -339,8 +350,11 @@ class PanelAppTest(PanelTestCase):
 
         workbook = self.root / "x.twb"
         workbook.write_text("<workbook />")
-        self.assertEqual(tableau.open_workbook(workbook, run=run), "C:\\Projetos\\x.twb")
+        self.assertEqual(tableau.open_workbook(workbook, run=run, cmd="cmd.exe"), "C:\\Projetos\\x.twb")
         self.assertEqual(calls[-1], ["cmd.exe", "/c", "start", "", "C:\\Projetos\\x.twb"])
+        # A systemd service has no Windows folders on PATH: use the full path.
+        with mock.patch("shutil.which", return_value=None):
+            self.assertEqual(tableau.cmd_exe(), "/mnt/c/Windows/System32/cmd.exe")
 
         def missing(args, **kwargs):
             raise FileNotFoundError(args[0])
