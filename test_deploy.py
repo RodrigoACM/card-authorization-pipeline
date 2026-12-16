@@ -55,6 +55,9 @@ class FakeConnection:
         rows = []
         if "schema_migrations" in sql:
             rows = [(v,) for v in self.store["applied"]]
+        elif "status = 'succeeded'" in sql:
+            last = self.store.get("last_succeeded")
+            rows = [(last,)] if last else []
         elif "to_regclass" in sql:
             rows = [("audit.deployments",)]
         elif "information_schema.columns" in sql:
@@ -134,6 +137,25 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(self.store["records"][-1][4], "succeeded")
         self.assertEqual(self.store["records"][-1][2], self.first)
         self.assertEqual(self.notified, [])
+
+    def test_a_run_that_stopped_halfway_is_redone_from_the_last_success(self):
+        # The WSL shut down during dbt build: the clone already holds the new
+        # commit, but audit.deployments still names the one before it.
+        new = commit(self.source, "dbt/models/x.sql", "select 1")
+        git(self.target, "pull", "-q")
+        self.store["last_succeeded"] = self.first
+        airflow = FakeAirflow()
+        self.deployment(new, airflow).execute()
+        self.assertTrue(any("build" in args for args in self.commands), self.commands)
+        self.assertEqual(airflow.paused_calls, [True, False])
+        self.assertEqual(self.store["records"][-1][4], "succeeded")
+
+    def test_a_repeated_successful_run_changes_nothing(self):
+        new = commit(self.source, "dbt/models/x.sql", "select 1")
+        git(self.target, "pull", "-q")
+        self.store["last_succeeded"] = new
+        self.deployment(new).execute()
+        self.assertFalse(any("build" in args for args in self.commands))
 
     def test_progress_file_follows_the_steps(self):
         new = commit(self.source, "sql/migrations/002_more.sql", "-- more")

@@ -31,6 +31,8 @@ While it runs, `deploy.py` also rewrites `~/.local/state/card-authorization-pipe
 
 The deployment is recorded as `failed` and an email "Deployment failed" reaches the Mailpit inbox (subject with `· prod` in production). If the code had not changed yet, the DAG is unpaused again. If it had, the DAG stays paused so no batch runs on a half-updated stack: fix the cause (the email and the run log say what) and re-run the workflow from the Actions tab, or push the fix.
 
+A run can also stop without recording anything: the runner loses its machine (the WSL shut down, the PC slept). The clone may then already hold the new commit while dbt or the extract never ran. A re-run compares the commit with the **last successful deployment** in `audit.deployments`, not with the clone, so it redoes every step since then instead of finding nothing to do.
+
 ## Releases and rollback
 
 A production deployment is tagged as a GitHub release (`prod-YYYY.MM.DD-<run>`). **Actions → Rollback** puts an environment back on an earlier release or commit, unless that would leave the database ahead of the code (migrations only go forward). See [releases and rollback](rollback.md).
@@ -39,6 +41,7 @@ A production deployment is tagged as a GitHub release (`prod-YYYY.MM.DD-<run>`).
 
 1. GitHub → **Settings → Actions → Runners → New self-hosted runner**, Linux. Copy only the token from the `./config.sh` line.
 2. In Ubuntu: `bash /mnt/c/Projetos/Pipeline/ops/runner-install.sh <token>`. It installs `libicu` (needed by the runner) with `sudo apt-get` when it is missing.
+3. Keep WSL running with no terminal open: add `instanceIdleTimeout=-1` under `[general]` in `%USERPROFILE%\.wslconfig`, then `wsl --shutdown` once. By default WSL stops the distro 15 seconds after the last terminal closes, systemd services included, and that stops the runner in the middle of a deployment ([WSL settings](https://github.com/MicrosoftDocs/WSL/blob/main/WSL/wsl-config.md)).
 
 The runner (pinned version, checksum-verified) runs as the systemd user service `auth-actions-runner`, as your user, so it can restart the services and read `~/.pgpass`. It shows as `<host>-wsl` with the label `cap-deploy`.
 

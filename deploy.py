@@ -358,9 +358,41 @@ class Deployment:
             self.say(f"Waiting for {len(busy)} run(s): {', '.join(busy)}")
             self.sleep(30)
 
+    def last_succeeded(self) -> str | None:
+        """Commit of this environment's last successful deployment, if recorded."""
+        try:
+            with self.connect() as conn:
+                if conn.execute("SELECT to_regclass('audit.deployments')").fetchone()[0] is None:
+                    return None
+                row = conn.execute(
+                    "SELECT commit_sha FROM audit.deployments WHERE environment = %s "
+                    "AND status = 'succeeded' ORDER BY deployment_id DESC LIMIT 1",
+                    (self.environment.name,)).fetchone()
+        except Exception as error:  # Without the history, diff against the clone as before.
+            self.say(f"Could not read the deployment history ({error}).")
+            return None
+        return row[0] if row else None
+
+    def diff_base(self) -> str:
+        """Where the changes start: the clone's commit, or the last successful
+        deployment when an interrupted run already moved the clone past it."""
+        if self.rollback:
+            return self.previous
+        last = self.last_succeeded()
+        if not last or last == self.previous:
+            return self.previous
+        known = self.run(["git", "-C", str(self.environment.repo), "merge-base", "--is-ancestor",
+                          last, self.previous], capture_output=True, text=True)
+        if known.returncode != 0:
+            return self.previous
+        self.say(f"The clone is at {self.previous[:12]}, but the last successful deployment was "
+                 f"{last[:12]}: an earlier run stopped halfway. Redoing the steps since {last[:12]}.")
+        return last
+
     def update_code(self) -> list[str]:
         self.step("Update the code")
-        changed = self.git("diff", "--name-only", self.previous, self.sha).splitlines()
+        base = self.diff_base()
+        changed = self.git("diff", "--name-only", base, self.sha).splitlines()
         if self.rollback:
             # The branch points back at the older commit; the next merge
             # fast-forwards from it as usual.
@@ -368,7 +400,7 @@ class Deployment:
         else:
             self.git("merge", "--quiet", "--ff-only", self.sha)
             self.git("update-ref", f"refs/remotes/origin/{self.environment.branch}", self.sha)
-        self.code_changed = self.previous != self.sha
+        self.code_changed = base != self.sha
         self.say(f"{len(changed)} file(s) changed.")
         return changed
 
