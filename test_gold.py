@@ -634,6 +634,55 @@ class GoldPostgresTest(unittest.TestCase):
         self.assertFalse(layer.matches)
         self.assertIn(str(REFERENCE_DATE), layer.difference)
 
+    def test_alert_is_emailed_once_per_run_and_suppressed_in_a_backfill(self):
+        import psycopg
+
+        from publication import audit_and_alert, read_publication
+
+        outcome = read_publication(
+            self.conn, self.batches[REFERENCE_DATE]["batch_id"], self.loads[REFERENCE_DATE]
+        )
+        sent = []
+
+        def fail(notification):
+            raise OSError("SMTP down")
+
+        def status(run):
+            return self.query(
+                "SELECT alert_status, is_backfill FROM audit.batch_publications "
+                "WHERE dag_run_id = %s", (run,))
+
+        with self.assertRaises(psycopg.errors.QueryCanceled):  # Rolls the audit rows back.
+            with self.conn.transaction():
+                common = dict(dag_id="test", log=lambda line: None)
+                # A retried task finds its own row and never emails twice.
+                self.assertEqual(audit_and_alert(self.conn, outcome, sent.append,
+                                                 dag_run_id="regular", **common), "sent")
+                self.assertEqual(audit_and_alert(self.conn, outcome, sent.append,
+                                                 dag_run_id="regular", **common), "sent")
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(status("regular"), [("sent", False)])
+                # A failed email is audited as such.
+                self.assertEqual(audit_and_alert(self.conn, outcome, fail,
+                                                 dag_run_id="smtp-down", **common), "send_failed")
+                self.assertEqual(status("smtp-down"), [("send_failed", False)])
+                # A backfill keeps the alert on record without emailing it.
+                self.assertEqual(audit_and_alert(self.conn, outcome, sent.append, backfill=True,
+                                                 dag_run_id="backfill", **common), "suppressed")
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(status("backfill"), [("suppressed", True)])
+                event = self.query(
+                    "SELECT severity, detail FROM gold.rpt_pipeline_events "
+                    "WHERE dag_run_id = 'backfill'")
+                self.assertEqual(event[0][0], "warning")
+                self.assertIn("suppressed (backfill)", event[0][1])
+                with self.assertRaises(psycopg.errors.CheckViolation):
+                    with self.conn.transaction():
+                        self.conn.execute(
+                            "UPDATE audit.batch_publications SET is_backfill = false "
+                            "WHERE dag_run_id = 'backfill'")
+                raise psycopg.errors.QueryCanceled("roll back")
+
     def test_publication_is_audited_and_the_alert_is_emailed_once(self):
         from publication import NotPublished, read_publication, record_publication
 

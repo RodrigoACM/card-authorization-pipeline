@@ -82,7 +82,7 @@ Each merge is deployed by itself: `.github/workflows/deploy.yml` runs `deploy.py
 
 ## Project roadmap
 
-The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions; [scenarios](docs/scenarios.md) lists every situation and where it shows. The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
+The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions; [scenarios](docs/scenarios.md) lists every situation and where it shows, including failures, retries, and reprocessing old days (`bash ops/reprocess.sh`, a backfill that keeps decline alerts on the report without emailing them again). The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
 
 
 The foundation includes the generator, local API, landing zone, the arrival trigger, the Bronze load with its audit, and the Silver layer with its quality checks, and the Gold layer with the versioned decline-rate alert. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.

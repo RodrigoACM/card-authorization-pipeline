@@ -11,6 +11,10 @@ version in effect on the reference date, from the versioned ``alert_rules``
 seed. A decline rate above the threshold is valid data: the day is published
 with an alert, and an "Operational anomaly published" email goes out.
 ``record_publication`` audits each publication in ``audit.batch_publications``.
+
+A backfill (a day reprocessed on purpose, see reprocess.py) publishes the same
+way, but its decline alert is not emailed again: ``alert_status_for`` records
+it as ``suppressed``. The report still flags the day.
 """
 
 from dataclasses import dataclass
@@ -88,23 +92,81 @@ def record_publication(
     dag_id: str,
     dag_run_id: str,
     revision: str | None = None,
+    backfill: bool = False,
 ) -> int:
-    """Audit one publication. alert_status: not_needed, sent, or send_failed."""
+    """Audit one publication. alert_status: not_needed, sent, send_failed, or
+    suppressed (a backfill republished a flagged day without emailing it)."""
     return conn.execute(
         """
         INSERT INTO audit.batch_publications (
             load_id, batch_id, reference_date, total_volume, decline_rate,
             decline_rate_threshold, decline_rule_version, is_decline_alert, alert_status,
-            dag_id, dag_run_id, code_revision
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            dag_id, dag_run_id, code_revision, is_backfill
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING publication_id
         """,
         (
             outcome.load_id, outcome.batch_id, outcome.reference_date, outcome.total_volume,
             outcome.decline_rate, outcome.decline_rate_threshold, outcome.decline_rule_version,
-            outcome.is_decline_alert, alert_status, dag_id, dag_run_id, revision,
+            outcome.is_decline_alert, alert_status, dag_id, dag_run_id, revision, backfill,
         ),
     ).fetchone()[0]
+
+
+def alert_status_for(outcome: PublicationOutcome, *, backfill: bool) -> str | None:
+    """not_needed, suppressed, or None when the alert email must be sent."""
+    if not outcome.is_decline_alert:
+        return "not_needed"
+    return "suppressed" if backfill else None
+
+
+def audit_and_alert(
+    conn,
+    outcome: PublicationOutcome,
+    send,
+    *,
+    dag_id: str,
+    dag_run_id: str,
+    revision: str | None = None,
+    backfill: bool = False,
+    log=print,
+) -> str:
+    """Audit the publication and email its decline alert, once per DAG run.
+
+    The row is written before the email (as sent) and corrected to send_failed
+    if the email fails, so a retried task finds it and never emails twice.
+    Returns the alert status.
+    """
+    existing = conn.execute(
+        """
+        SELECT alert_status FROM audit.batch_publications
+        WHERE load_id = %s AND dag_run_id = %s
+        ORDER BY publication_id DESC LIMIT 1
+        """,
+        (outcome.load_id, dag_run_id),
+    ).fetchone()
+    if existing is not None:
+        log(f"An earlier attempt of this run already audited the publication "
+            f"(alert {existing[0]}); nothing is sent again.")
+        return existing[0]
+    status = alert_status_for(outcome, backfill=backfill)
+    publication_id = record_publication(
+        conn, outcome, alert_status=status or "sent", dag_id=dag_id, dag_run_id=dag_run_id,
+        revision=revision, backfill=backfill,
+    )
+    if status is not None:
+        return status
+    try:
+        send(decline_alert_notification(outcome))
+    except Exception as error:  # Publication stands; the audit says so.
+        log(f"Could not send the decline alert email: {error}")
+        conn.execute(
+            "UPDATE audit.batch_publications SET alert_status = 'send_failed' "
+            "WHERE publication_id = %s",
+            (publication_id,),
+        )
+        return "send_failed"
+    return "sent"
 
 
 def decline_alert_notification(outcome: PublicationOutcome) -> Notification:
