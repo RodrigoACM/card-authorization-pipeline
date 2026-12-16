@@ -2,6 +2,8 @@
 
 A local data engineering project for synthetic (fictional, generated) card authorizations. Each input row represents a count of authorizations and an aggregate authorized amount at the **date × hour × card brand × card variant × response code** grain. The portfolio demo will bring together Python, Airflow, PostgreSQL, dbt, and Tableau.
 
+> **Synthetic data, real pipeline.** Every batch is generated, modeled on real card-authorization behavior (calendar, retail events, decline patterns). The ingestion, orchestration, quality gates, models, deployments, and dashboards are real and run end to end on local infrastructure. See the [architecture decisions](docs/adr/README.md) and [security](docs/security.md).
+
 ## Run the generator
 
 Use Python 3.12 or 3.14. The generator itself uses the standard library.
