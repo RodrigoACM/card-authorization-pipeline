@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.openapi.docs import get_swagger_ui_html
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -36,9 +37,22 @@ class BatchReceipt(BaseModel):
     pipeline_trigger: TriggerStatus
 
 
+# The API listens on the loopback only. Checking the Host header as well
+# refuses DNS-rebinding requests from a web page that reach 127.0.0.1 under
+# another name, as the control panel does.
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "testserver"}
+
+
 def create_app(landing_dir: Path, notifier: BatchNotifier | None = None) -> FastAPI:
     notifier = notifier or DisabledNotifier()
     app = FastAPI(title="Card Authorization Ingestion", version="1.1", docs_url=None)
+
+    @app.middleware("http")
+    async def loopback_hosts_only(request: Request, call_next):
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+        if host not in ALLOWED_HOSTS:
+            return JSONResponse({"detail": "Unknown host."}, status_code=400)
+        return await call_next(request)
 
     @app.get("/docs", include_in_schema=False)
     def docs():

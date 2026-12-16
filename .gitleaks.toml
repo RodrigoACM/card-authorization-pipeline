@@ -1,0 +1,12 @@
+# Gitleaks settings for this repository: the default rules, plus the
+# allowlist below. Every entry says why it is not a secret.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known non-secrets"
+paths = [
+  # Tableau Hyper server log committed by mistake in 0652cbf and removed later.
+  # Its "key-hash" fields are Hyper's internal hashes, not credentials.
+  '''(^|/)hyperd\.log$''',
+]
