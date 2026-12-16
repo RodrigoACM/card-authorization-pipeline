@@ -32,7 +32,7 @@ The deployment is recorded as `failed` and an email "Deployment failed" reaches 
 ## One-time setup
 
 1. GitHub → **Settings → Actions → Runners → New self-hosted runner**, Linux. Copy only the token from the `./config.sh` line.
-2. In Ubuntu: `bash /mnt/c/Projetos/Pipeline/ops/runner-install.sh <token>`
+2. In Ubuntu: `bash /mnt/c/Projetos/Pipeline/ops/runner-install.sh <token>`. It installs `libicu` (needed by the runner) with `sudo apt-get` when it is missing.
 
 The runner (pinned version, checksum-verified) runs as the systemd user service `auth-actions-runner`, as your user, so it can restart the services and read `~/.pgpass`. It shows as `<host>-wsl` with the label `cap-deploy`.
 

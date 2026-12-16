@@ -48,8 +48,11 @@ if [[ ! -x ./config.sh ]] || ! grep -q "$VERSION" .runner-version 2>/dev/null; t
   echo "$VERSION" > .runner-version
 fi
 
-# The runner's .NET needs ICU unless globalization is off; it is not needed here.
-export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+# The runner's .NET needs ICU, and config.sh refuses to start without it.
+if ! /sbin/ldconfig -p | grep -q 'libicu'; then
+  echo "Installing libicu, which the runner needs (asks for your sudo password) ..."
+  sudo apt-get update -qq && sudo apt-get install -y -qq libicu-dev
+fi
 systemctl --user stop "$UNIT" 2>/dev/null || true
 ./config.sh --unattended --replace --url "$URL" --token "$TOKEN" \
   --name "$(hostname)-wsl" --labels cap-deploy --work _work
@@ -62,7 +65,6 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=$RUNNER_DIR
-Environment=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 Environment=PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$RUNNER_DIR/run.sh
 Restart=always
