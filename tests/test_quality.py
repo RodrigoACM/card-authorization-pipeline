@@ -429,7 +429,7 @@ class SilverPostgresTest(unittest.TestCase):
         self.conn.execute("DELETE FROM audit.batch_quality_results")
         self.decide("normal")
         with self.assertRaises(SystemExit):
-            backfill(self.conn, "personalos", apply=True)
+            backfill(self.conn, "unrelated_db", apply=True)
 
         dry = backfill(self.conn, database, apply=False)
         self.assertEqual(dry["pending"], len(self.batches) - 1)

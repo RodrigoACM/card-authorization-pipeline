@@ -1,112 +1,25 @@
 # Tableau dashboards
 
-Tableau Desktop reads the `gold` schema of `autorizacoes_dev` through a **Hyper extract** that the pipeline rebuilds at the end of every batch run. Tableau never connects to PostgreSQL:
+Tableau Desktop reads the `gold` schema through a **Hyper extract** that the pipeline rebuilds at the end of every batch run. Tableau never connects to PostgreSQL ([ADR 0004](adr/0004-tableau-reads-a-hyper-extract.md)). There are two workbooks:
 
-- **Daily Authorizations** (built) follows the daily report ("Diário"): the last 10 days with the day highlights, the month day by day against the same month last year with the dashed projection, the reference day by brand and product, the 72-hour curve, and the authorization summary, in seasonal themes.
-- **Pipeline Health** (built) shows, at a glance, whether each day's file arrived, passed the checks, and was published, and how healthy the data is: status by day, freshness, pipeline events, quarantine, and decline-rate alerts.
+- **Daily Authorizations** is a one-page daily management report: the last 10 days with the day highlights, the month day by day against the same month last year with the dashed projection, the reference day by brand and product, the 72-hour curve, and the authorization summary, in seasonal themes.
+- **Pipeline Health** shows, at a glance, whether each day's file arrived, passed the checks, and was published, and how healthy the data is: status by day, freshness, pipeline events, quarantine, and decline-rate alerts.
 
 All data is fictional. The workbook (`.twb`, `.twbx`), extracts (`.hyper`), and exported data sources stay on the local machine and out of Git (`.gitignore`). The control panel's Tableau tile opens the workbook and shows when the extract was last rebuilt.
 
 ## Contents
 
-1. [Read-only login](#read-only-login)
-2. [Activation in autorizacoes_dev](#activation-in-autorizacoes_dev) (owner, with authorization)
-3. [The Hyper extract](#the-hyper-extract)
-4. [Data sources and fields](#data-sources-and-fields)
-5. [Calculated fields](#calculated-fields)
-6. [Daily Authorizations dashboard](#daily-authorizations-dashboard)
-7. [Seasonal themes](#seasonal-themes)
-8. [Pipeline Health dashboard](#pipeline-health-dashboard)
-9. [Checking the numbers against the database](#checking-the-numbers-against-the-database)
-
-## Read-only login
-
-Migration `006_tableau_reader.sql` creates the `tableau_reader` login:
-
-| Setting | Value |
-|---|---|
-| Privileges | `CONNECT` on the database where the migration runs, `USAGE` on `gold`, `SELECT` on every Gold table and view. Nothing on `bronze`, `silver`, `audit`, `reference`, or `public` tables. |
-| Session defaults in that database | `default_transaction_read_only = on`, `search_path = gold`, `timezone = America/Sao_Paulo`, `statement_timeout = 60s`. |
-| Connection limit | 5. |
-| Password | None in the migration. The owner sets it with `\password tableau_reader`, so it never appears in Git or in shell history. |
-
-dbt grants `SELECT` to `tableau_reader` on every Gold model it rebuilds (`+grants` in `dbt_project.yml`), so access survives each publication. The pipeline-health views read the audit tables with their owner's privileges, so Tableau sees the pipeline status without reading `audit` itself.
-
-PostgreSQL lets every role connect to every database by default (`CONNECT` is granted to `PUBLIC`). `tableau_reader` has no privilege on the objects of other databases, such as `personalos`, but the optional `pg_hba.conf` step below also refuses the connection itself.
-
-## Activation in autorizacoes_dev
-
-These steps write to `autorizacoes_dev` and run only with the owner's authorization. Run them in Ubuntu (WSL) when no batch run is in progress in Airflow. They use the `postgres` entry of `~/.pgpass`, so no password is typed except the new one for `tableau_reader`.
-
-**Shortcut.** `bash ops/tableau-setup.sh` runs steps B to F without prompts: it applies the pending migrations, gives `tableau_reader` a random password stored in `~/.pgpass` (or keeps the stored one when it works), runs the dbt build, checks the login, and prints the Tableau connection settings. It is safe to run again. The manual steps follow.
-
-**A. Update the code.**
-
-```bash
-cd /mnt/c/Projetos/Pipeline
-git switch develop && git pull
-```
-
-**B. Check before changing anything.** Pending migrations and whether the role exists:
-
-```bash
-psql -P pager=off -h 127.0.0.1 -U postgres -d autorizacoes_dev -c "SELECT version FROM public.schema_migrations ORDER BY version" -c "SELECT rolname FROM pg_roles WHERE rolname = 'tableau_reader'"
-```
-
-Expected: versions `001` to `005`, and no `tableau_reader` row.
-
-**C. Apply migration 006.**
-
-```bash
-~/.venvs/airflow/bin/python migrate.py --database-url "postgresql://postgres@127.0.0.1:5432/autorizacoes_dev" --expect-database autorizacoes_dev
-```
-
-Expected output: `Applied: 006_tableau_reader`.
-
-**D. Set the password** (psql asks for it twice and stores only its hash):
-
-```bash
-psql -P pager=off -h 127.0.0.1 -U postgres -d autorizacoes_dev -c '\password tableau_reader'
-```
-
-Add it to `~/.pgpass`, so the checks below need no prompt (replace `<password>`; the editor keeps it out of shell history):
-
-```bash
-nano ~/.pgpass    # add the line: 127.0.0.1:5432:autorizacoes_dev:tableau_reader:<password>
-chmod 600 ~/.pgpass
-```
-
-**E. Build the new views.** `dbt build --select tag:gold` rebuilds Gold, the reporting views, and the new pipeline-health views, runs their tests, and grants `SELECT` to `tableau_reader`:
-
-```bash
-~/.venvs/dbt/bin/dbt build --select tag:gold --project-dir /mnt/c/Projetos/Pipeline/dbt --profiles-dir /mnt/c/Projetos/Pipeline/dbt
-```
-
-Expected: `ERROR=0` and `WARN=0` on the last line.
-
-**F. Check the login.** It reads Gold and nothing else:
-
-```bash
-psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT reference_date, report_title FROM rpt_report_context" -c "SELECT pipeline_status, count(*) FROM rpt_pipeline_days GROUP BY 1 ORDER BY 1" -c "SELECT count(*) FROM silver.authorizations"
-```
-
-Expected: the reference date and title, the day count by status, then `ERROR: permission denied for schema silver`.
-
-**G. Optional: refuse tableau_reader on other databases.** In `pg_hba.conf` (`psql -h 127.0.0.1 -U postgres -c 'SHOW hba_file'` prints its path), add these two lines **above** the existing `host` lines, then reload:
-
-```text
-host  autorizacoes_dev,autorizacoes_prod  tableau_reader  127.0.0.1/32  scram-sha-256
-host  all                                 tableau_reader  all           reject
-```
-
-```bash
-sudo systemctl reload postgresql
-psql -P pager=off -h 127.0.0.1 -U tableau_reader -d personalos -c "SELECT 1"   # expected: rejected by pg_hba.conf
-```
+1. [The Hyper extract](#the-hyper-extract)
+2. [Data sources and fields](#data-sources-and-fields)
+3. [Calculated fields](#calculated-fields)
+4. [Daily Authorizations dashboard](#daily-authorizations-dashboard)
+5. [Seasonal themes](#seasonal-themes)
+6. [Pipeline Health dashboard](#pipeline-health-dashboard)
+7. [Checking the numbers against the database](#checking-the-numbers-against-the-database)
 
 ## The Hyper extract
 
-Tableau reads one file, `C:\Projetos\Pipeline\tableau\data\card_authorizations.hyper` (`tableau/data/` in the repository, ignored by Git), instead of a live connection. No database password goes into Tableau, and opening a dashboard opens no connection to PostgreSQL.
+Tableau reads one file, `tableau/data/card_authorizations.hyper` in the clone (ignored by Git), instead of a live connection. No database password goes into Tableau, and opening a dashboard opens no connection to PostgreSQL.
 
 | What | How |
 |---|---|
@@ -132,8 +45,6 @@ A deliberate change to the Gold views (a new column for a dashboard) updates the
 On Windows an extract that Tableau holds open cannot be replaced: if `refresh_tableau_extract` fails with a permission error, close the workbook and clear the task in Airflow (or run the script).
 
 `ops/install.sh` installs `tableauhyperapi` into the Airflow environment; `ops/tableau-extract.sh` installs it too when it is missing.
-
-The read-only login above is no longer needed by the dashboards. It stays for ad-hoc checks from other tools.
 
 ## Data sources and fields
 
@@ -224,7 +135,7 @@ Number formats: thousands with a lowercase `k` (`907k`), millions with an upperc
 
 ### Day highlights
 
-The 10-day chart celebrates a day, as the original report did. `day_highlight_label` joins, with ` · `:
+The 10-day chart celebrates notable days. `day_highlight_label` joins, with ` · `:
 
 - `★ #N of the year` when the day is among the 5 busiest of its year, ranked up to the reference date (so a later record does not rewrite history);
 - the holiday name (`holidays` seed);
@@ -246,7 +157,7 @@ The reference day repeats its ★ note in the blue section (`report_top_volume_n
 
 ### Refreshing and changing the data source
 
-The workbook reads the extract by path. A refresh replaces the same file, so nothing in the workbook changes: reopen it or use **Data → Refresh**. To point it at another environment's extract (for example production, `C:\Projetos\Pipeline-prod\tableau\data`; see [production](production.md)), keep the same file name and schema and change only the folder (Data → Edit data source → the `.hyper` file); the fields, formats, and colors stay because the columns keep their names.
+The workbook reads the extract by path. A refresh replaces the same file, so nothing in the workbook changes: reopen it or use **Data → Refresh**. To point it at another environment's extract (for example production's; see [production](production.md)), keep the same file name and schema and change only the folder (Data → Edit data source → the `.hyper` file); the fields, formats, and colors stay because the columns keep their names.
 
 ## Seasonal themes
 
@@ -315,36 +226,36 @@ Each status is a measure (`IF MIN([status_group]) = '<status>' THEN 0 END`) on a
 
 ## Checking the numbers against the database
 
-After building the dashboards, compare these figures with the database. Each command reads only Gold as `tableau_reader`.
+After building the dashboards, compare these figures with the database. Each query reads only Gold.
 
 **Summary of the reference day** (Authorization summary):
 
 ```bash
-psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT reference_date, total_count, year_to_date_volume_rank, peak_hour_label, peak_hour_count, month_to_date_count, year_to_date_count, year_busiest_day, year_busiest_day_count, round(decline_rate * 100, 1) AS decline_pct, decline_rule_version FROM rpt_report_context"
+psql -P pager=off -h 127.0.0.1 -U postgres -d autorizacoes_dev -c "SET search_path = gold; SELECT reference_date, total_count, year_to_date_volume_rank, peak_hour_label, peak_hour_count, month_to_date_count, year_to_date_count, year_busiest_day, year_busiest_day_count, round(decline_rate * 100, 1) AS decline_pct, decline_rule_version FROM rpt_report_context"
 ```
 
 **Black Friday 2026** (2026-11-27) and its weekend, Cyber Monday (day highlights; set the reference date in November to see them in the month view):
 
 ```bash
-psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT reference_date, weekday_name, calendar_event, total_count, volume_rank, authorized_amount_brl FROM rpt_day_ranking WHERE calendar_event IS NOT NULL ORDER BY reference_date"
+psql -P pager=off -h 127.0.0.1 -U postgres -d autorizacoes_dev -c "SET search_path = gold; SELECT reference_date, weekday_name, calendar_event, total_count, volume_rank, authorized_amount_brl FROM rpt_day_ranking WHERE calendar_event IS NOT NULL ORDER BY reference_date"
 ```
 
 **Month to date and projection** (month block):
 
 ```bash
-psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT * FROM rpt_month_summary"
+psql -P pager=off -h 127.0.0.1 -U postgres -d autorizacoes_dev -c "SET search_path = gold; SELECT * FROM rpt_month_summary"
 ```
 
 **Day detail totals** (blue section and KPIs):
 
 ```bash
-psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT brand, sum(total_count) AS total, sum(authorized_amount_brl) AS authorized_brl, round(sum(authorized_amount_brl) / nullif(sum(approved_count), 0), 2) AS average_ticket FROM rpt_day_detail WHERE is_reference_date GROUP BY ROLLUP (brand) ORDER BY brand"
+psql -P pager=off -h 127.0.0.1 -U postgres -d autorizacoes_dev -c "SET search_path = gold; SELECT brand, sum(total_count) AS total, sum(authorized_amount_brl) AS authorized_brl, round(sum(authorized_amount_brl) / nullif(sum(approved_count), 0), 2) AS average_ticket FROM rpt_day_detail WHERE is_reference_date GROUP BY ROLLUP (brand) ORDER BY brand"
 ```
 
 **Pipeline status** (Pipeline Health tiles and Day by day):
 
 ```bash
-psql -P pager=off -h 127.0.0.1 -U tableau_reader -d autorizacoes_dev -c "SELECT status_group, pipeline_status, count(*) FROM rpt_pipeline_days GROUP BY 1, 2 ORDER BY 1, 2"
+psql -P pager=off -h 127.0.0.1 -U postgres -d autorizacoes_dev -c "SET search_path = gold; SELECT status_group, pipeline_status, count(*) FROM rpt_pipeline_days GROUP BY 1, 2 ORDER BY 1, 2"
 ```
 
 A difference between a dashboard and these queries usually means an average of averages (use the calculated fields above), a filter left on, or a stale extract.

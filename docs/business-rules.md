@@ -1,6 +1,6 @@
 # Business rules
 
-All data in this project is fictional: synthetic card authorizations produced by the generator, with invented brands and response codes. These rules guide the quality, Silver, Gold, and reporting stages. They were agreed before the first database load and are versioned here, so later pull requests can cite them.
+All data in this project is fictional: synthetic card authorizations produced by the generator, with invented brands and response codes. These rules guide the quality, Silver, Gold, and reporting stages, and are versioned with the code.
 
 ## Calendar and load window
 
@@ -26,7 +26,7 @@ The month projection compares each event with the same event a year earlier.
 
 ## Brands, variants, and amounts
 
-Two fictional brands, **Viva** and **Blaster Card**, each offer the same four variants. The generator uses this mix and these average tickets:
+Two fictional brands, **Viva** and **Blaster Card** (shown as *Blastercard* in the report), each offer the same four variants. The generator uses this mix and these average tickets:
 
 | Variant | Share of authorizations | Average ticket |
 |---|---:|---:|

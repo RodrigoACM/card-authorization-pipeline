@@ -14,8 +14,7 @@ target-path: "target"
 clean-targets: ["target", "dbt_packages", "logs"]
 
 vars:
-  # dbt refuses to run against any other database. personalos belongs to
-  # another project and must never be a target.
+  # dbt refuses to run against any other database on the same server.
   allowed_databases: ["autorizacoes_dev", "autorizacoes_prod", "authorizations_ci"]
   calendar_start: "2026-01-01"
   calendar_end: "2027-12-31"
@@ -80,8 +79,9 @@ models:
       +schema: gold
       +materialized: table
       +tags: ["gold"]
-      # Tableau reads gold as tableau_reader (migration 006). dbt grants it
-      # again on every rebuild, so access survives each publication.
+      # tableau_reader (migration 006) is a read-only role for ad hoc queries
+      # on gold. dbt grants it again on every rebuild, so access survives each
+      # publication. Tableau itself reads the Hyper extract.
       +grants:
         select: ["tableau_reader"]
       reporting:

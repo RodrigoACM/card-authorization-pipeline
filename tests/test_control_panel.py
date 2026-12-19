@@ -74,7 +74,7 @@ class SettingsTest(PanelTestCase):
     def test_production_database_or_connection_is_refused(self):
         for overrides in ({"AUTH_DB_NAME": "autorizacoes_prod"},
                           {"AUTH_PIPELINE_CONN_ID": "authorization_pipeline_prod"},
-                          {"AUTH_DB_NAME": "personalos"}):
+                          {"AUTH_DB_NAME": "unrelated_db"}):
             with self.subTest(overrides=overrides), self.assertRaises(TargetNotAllowed):
                 make_settings(self.root, **overrides).ensure_development_target()
 

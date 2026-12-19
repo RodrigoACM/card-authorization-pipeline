@@ -7,7 +7,7 @@ The pipeline runs on one machine, with synthetic data. The goal is that nothing 
 | Secret | Where it lives | In Git |
 |---|---|---|
 | PostgreSQL password (`postgres`) | `~/.pgpass` in WSL (mode 600), and the Airflow connections `authorization_pipeline_dev` / `_prod` | No |
-| `tableau_reader` password | Typed by the owner; `~/.pgpass` | No |
+| `tableau_reader` password (optional ad hoc role) | `~/.pgpass` | No |
 | Airflow `admin` password | `simple_auth_manager_passwords.json.generated` in each `AIRFLOW_HOME` | No |
 | CI database password (`pipeline_test`) | `.github/workflows/tests.yml` | Yes, on purpose: a disposable container that lives for one CI job |
 
@@ -20,11 +20,11 @@ Environment files (`pipeline.env`, `prod.env`) hold paths and ports only. `.giti
 - **Gitleaks** (pinned version, checksum-verified) scans every commit of every branch and the working tree, with `--redact` so a finding's value never reaches a log. Exceptions live in `.gitleaks.toml`, each with its reason.
 - **pip-audit** checks `requirements.txt`, `requirements-dev.txt`, and `requirements-dbt.txt` against known vulnerabilities.
 
-A finding fails the check. If a real credential is ever found: rotate it first, then remove it from the code. Removing it from history means rewriting Git history, which only the owner may authorize.
+A finding fails the check. If a real credential is ever found: rotate it first, then remove it from the code. Removing it from history means rewriting Git history.
 
 ### History audit (2026-12-15)
 
-Gitleaks over all 44 commits found one item: `hyperd.log`, a Tableau Hyper server log committed in `0652cbf` from a cloud session. The flagged values are Hyper's internal key hashes, not credentials, so nothing needed rotating. The file was removed and logs are now ignored; the history was kept.
+Gitleaks over the 44 commits of that date found one item: `hyperd.log`, a Tableau Hyper server log committed in `0652cbf` from a cloud session. The flagged values are Hyper's internal key hashes, not credentials, so nothing needed rotating. The file was removed and logs are now ignored; the history was kept.
 
 ## Local endpoints
 
@@ -40,4 +40,4 @@ Commands the panel runs (`systemctl --user`, opening the workbook) take no free 
 
 ## Database privileges
 
-`tableau_reader` can read the `gold` schema only, in read-only sessions with a statement timeout (migration 006). The pipeline itself connects as `postgres`; a dedicated pipeline role is a possible later step.
+`tableau_reader` (migration 006) can read the `gold` schema only, in read-only sessions with a statement timeout; Tableau itself reads the Hyper extract and holds no database credential. The pipeline connects as `postgres` on a single-user machine; a dedicated least-privilege pipeline role would be the next hardening step on a shared server.
