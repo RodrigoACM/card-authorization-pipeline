@@ -89,7 +89,8 @@ def create_app(landing_dir: Path, notifier: BatchNotifier | None = None) -> Fast
         digest = sha256(content).hexdigest()
         # The file is complete and visible before Airflow hears about it. An
         # identical replay notifies again, which recovers a missed trigger
-        # without starting a second run for the same content.
+        # without starting a second run for the same content, or starts a
+        # retry run when the earlier run of this content failed.
         trigger = await run_in_threadpool(
             notifier.notify, batch.batch_id, batch.reference_date, digest
         )

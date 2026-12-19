@@ -20,7 +20,7 @@ After `write_once` publishes the complete file, the ingestion API calls the Airf
 {"batch_id": "authorizations-2026-01-02", "reference_date": "2026-01-02", "content_sha256": "<hash>"}
 ```
 
-The run ID is `<batch_id>__<first 16 hex characters of the hash>`. A second notification for the same content gets HTTP 409 from Airflow, which the API reports as `already_triggered`. Because of that, replaying an identical batch is a safe way to recover a missed trigger. The configuration has no file path, since the API and Airflow can see the landing directory under different paths, as on Windows and WSL.
+The run ID is `<batch_id>__<first 16 hex characters of the hash>`. A second notification for the same content gets HTTP 409 from Airflow, which the API reports as `already_triggered`. Because of that, replaying an identical batch is a safe way to recover a missed trigger. When that earlier run failed, the API starts the next retry run, `<run ID>__retry-<n>` (up to 5), so resending the batch also recovers a failed run, as a regular run whose alert is emailed unless an earlier run already emailed it for the same bytes. The configuration has no file path, since the API and Airflow can see the landing directory under different paths, as on Windows and WSL.
 
 The receipt's `pipeline_trigger` field reports `triggered`, `already_triggered`, `failed`, or `disabled`. A failed trigger does not undo the landing: the file stays in place, and the HTTP status still describes the landing. The daily arrival check flags a reference date that landed without a loaded Bronze batch.
 

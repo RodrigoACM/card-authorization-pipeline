@@ -14,7 +14,10 @@ with an alert, and an "Operational anomaly published" email goes out.
 
 A backfill (a day reprocessed on purpose, see reprocess.py) publishes the same
 way, but its decline alert is not emailed again: ``alert_status_for`` records
-it as ``suppressed``. The report still flags the day.
+it as ``suppressed``. Any other run that republishes the same bytes after an
+earlier run already emailed their alert (for example a retry run after the
+first run failed at the extract) is suppressed too. The report still flags the
+day.
 """
 
 from dataclasses import dataclass
@@ -131,11 +134,12 @@ def audit_and_alert(
     backfill: bool = False,
     log=print,
 ) -> str:
-    """Audit the publication and email its decline alert, once per DAG run.
+    """Audit the publication and email its decline alert, once per content.
 
     The row is written before the email (as sent) and corrected to send_failed
-    if the email fails, so a retried task finds it and never emails twice.
-    Returns the alert status.
+    if the email fails, so a retried task finds it and never emails twice. A
+    later run of the same bytes whose alert was already sent records it as
+    suppressed. Returns the alert status.
     """
     existing = conn.execute(
         """
@@ -150,6 +154,10 @@ def audit_and_alert(
             f"(alert {existing[0]}); nothing is sent again.")
         return existing[0]
     status = alert_status_for(outcome, backfill=backfill)
+    if status is None and alert_already_sent(conn, outcome.batch_id, outcome.load_id):
+        log("An earlier run already emailed the alert for these same bytes; "
+            "it is recorded as suppressed.")
+        status = "suppressed"
     publication_id = record_publication(
         conn, outcome, alert_status=status or "sent", dag_id=dag_id, dag_run_id=dag_run_id,
         revision=revision, backfill=backfill,
@@ -167,6 +175,26 @@ def audit_and_alert(
         )
         return "send_failed"
     return "sent"
+
+
+def alert_already_sent(conn, batch_id: str, load_id: int) -> bool:
+    """True when an earlier load of the batch, with the same bytes as this
+    load, already had its decline alert emailed."""
+    return conn.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM audit.batch_publications AS publication
+            JOIN audit.batch_loads AS published ON published.load_id = publication.load_id
+            JOIN audit.batch_loads AS current ON current.load_id = %s
+            WHERE publication.batch_id = %s
+                AND publication.alert_status = 'sent'
+                AND publication.load_id <> current.load_id
+                AND published.content_sha256 = current.content_sha256
+        )
+        """,
+        (load_id, batch_id),
+    ).fetchone()[0]
 
 
 def decline_alert_notification(outcome: PublicationOutcome) -> Notification:
