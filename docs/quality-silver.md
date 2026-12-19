@@ -89,7 +89,7 @@ dbt refuses to run unless the target database is `autorizacoes_dev`, `autorizaco
 
 **`audit.batch_quality_results`**: one row per quality decision, linked to the Bronze load. Columns: `load_id`, `batch_id`, `reference_date`, `outcome` (`accepted`, `rejected`, or `pending_review`), `quarantined_row_count`, `rejection_reasons`, `decline_rate`, `total_volume`, `expected_volume`, `volume_ratio`, `baseline_days`, `comparison_group`, `dag_id`, `dag_run_id`, `code_revision`, `checked_at`. The latest row of a batch decides whether it may be published. Migration 004 adds `pending_review` and the volume columns.
 
-Loads that predate this stage get their decision from `backfill_quality.py`, recorded with the DAG ID `quality_backfill` (runbook step Q6).
+Loads that predate this stage get their decision from `backfill_quality.py`, recorded with the DAG ID `quality_backfill` (see [setup](setup.md#5-load-the-history)).
 
 **`audit.arrival_checks`**: one row per D−1 check. `outcome` is `complete`, `incomplete`, `pending_review`, `rejected`, `not_loaded`, or `missing`, with a `detail` sentence.
 
@@ -139,7 +139,7 @@ uv pip install --python ~/.venvs/dbt/bin/python -r requirements-dbt.txt
 export AUTH_DBT_BIN="$HOME/.venvs/dbt/bin/dbt"   # in the shell that starts Airflow
 ```
 
-To run dbt by hand, store the password once in a [password file](https://www.postgresql.org/docs/current/libpq-pgpass.html), as in [stored credentials](dev-activation-runbook.md#stored-credentials). `dbt/profiles.yml` then needs no variables: it defaults to `autorizacoes_dev` as `postgres` on `127.0.0.1:5432`, and an unset password lets libpq read `~/.pgpass`.
+To run dbt by hand, store the password once in a [password file](https://www.postgresql.org/docs/current/libpq-pgpass.html), as in [setup](setup.md#1-credentials). `dbt/profiles.yml` then needs no variables: it defaults to `autorizacoes_dev` as `postgres` on `127.0.0.1:5432`, and an unset password lets libpq read `~/.pgpass`.
 
 ```bash
 ~/.venvs/dbt/bin/dbt build --project-dir dbt --profiles-dir dbt

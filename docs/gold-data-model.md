@@ -141,7 +141,7 @@ erDiagram
 
 ## Reporting views for Tableau
 
-The views follow the daily report ("Diário"). Every view is anchored on `rpt_report_context.reference_date`, the latest published day. Amounts are in BRL with two decimals. Window sizes are dbt variables: `recent_days_window` (10), `moving_average_days` (7), and `comparison_days` (3).
+The views follow the layout of a daily management report. Every view is anchored on `rpt_report_context.reference_date`, the latest published day. Amounts are in BRL with two decimals. Window sizes are dbt variables: `recent_days_window` (10), `moving_average_days` (7), and `comparison_days` (3).
 
 | View | Grain | For |
 |---|---|---|
@@ -153,6 +153,8 @@ The views follow the daily report ("Diário"). Every view is anchored on `rpt_re
 | `gold.rpt_hourly_72h` | Hour × brand × variant, 72 hours | Hourly curve ending at 23:00 of the reference date. A missing hour has `is_missing_hour = true` and null counts, never zero. |
 | `gold.rpt_day_ranking` | Day of the reference year | Rank by total volume and by authorized amount, up to the reference date. |
 | `gold.rpt_daily_summary` | Published day | History with calendar attributes and the rule applied, for trends and pipeline health. |
+| `gold.rpt_daily_report` | Day, from January 1 of the previous year to the end of the reference month | The wide view Tableau reads: the views above combined, with a flag per chart and ready-made labels. |
+| `gold.rpt_daily_report_hours` | Hour × brand × variant, 72 hours | Hourly companion of `rpt_daily_report`, related on `calendar_date = hour_date`. |
 
 ### Pipeline-health views
 
@@ -164,7 +166,7 @@ Live views over the audit tables for the Pipeline Health dashboard. They read `a
 | `gold.rpt_pipeline_events` | Audit event | Bronze loads, quality decisions, reviews, publications, and arrival checks, with severity `ok`, `warning`, or `error`. |
 | `gold.rpt_pipeline_quarantine` | Batch × quarantine reason | Quarantined records of the batches that are invalid in the current Silver build. |
 
-Tableau connects as `tableau_reader` (migration 006), which can read `gold` only. See [Tableau dashboards](tableau.md) for the dashboards, the fields, and the build guide.
+Tableau reads these views through the Hyper extract. `tableau_reader` (migration 006) is a read-only role on `gold` for ad hoc SQL. See [Tableau dashboards](tableau.md) for the dashboards and their fields.
 
 Brands appear together and side by side: filter or group on `brand` and `card_variant_label`. There are no acquirer or business-segment dimensions.
 

@@ -22,7 +22,7 @@ After `write_once` publishes the complete file, the ingestion API calls the Airf
 
 The run ID is `<batch_id>__<first 16 hex characters of the hash>`. A second notification for the same content gets HTTP 409 from Airflow, which the API reports as `already_triggered`. Because of that, replaying an identical batch is a safe way to recover a missed trigger. The configuration has no file path, since the API and Airflow can see the landing directory under different paths, as on Windows and WSL.
 
-The receipt's `pipeline_trigger` field reports `triggered`, `already_triggered`, `failed`, or `disabled`. A failed trigger does not undo the landing: the file stays in place, and the HTTP status still describes the landing. The arrival check in the quality stage will flag a reference date that landed without a loaded Bronze batch.
+The receipt's `pipeline_trigger` field reports `triggered`, `already_triggered`, `failed`, or `disabled`. A failed trigger does not undo the landing: the file stays in place, and the HTTP status still describes the landing. The daily arrival check flags a reference date that landed without a loaded Bronze batch.
 
 | API setting | Purpose |
 |---|---|
@@ -51,7 +51,7 @@ The Airflow environment also needs `psycopg[binary]`, and its DAGs folder must i
 
 ## Tables
 
-In WSL, `scripts/setup_dev_database.sh` asks for the PostgreSQL user and password, applies the migrations to `autorizacoes_dev`, and creates the Airflow connection. It loads no data. To apply migrations by hand, use `migrate.py`. It refuses to run DDL unless `--expect-database` matches the connected database, and it records each applied migration in `public.schema_migrations`.
+Migrations are applied by `migrate.py` (see [setup](setup.md#3-database)), and automatically by each [deployment](deployment.md). It refuses to run DDL unless `--expect-database` matches the connected database, and it records each applied migration in `public.schema_migrations`.
 
 **`audit.batch_loads`**: one row per load attempt.
 
@@ -59,7 +59,7 @@ In WSL, `scripts/setup_dev_database.sh` asks for the PostgreSQL user and passwor
 |---|---|
 | `load_id` | Identity key. |
 | `batch_id`, `reference_date` | Batch identity. |
-| `layer` | `bronze` in this stage. |
+| `layer` | `bronze`. |
 | `status` | `running`, `loaded`, or `failed`. A `loaded` row must reconcile with the manifest. |
 | `dag_id`, `dag_run_id` | The Airflow run. |
 | `code_revision` | Git revision of the pipeline code. |

@@ -1,92 +1,120 @@
 # Card Authorization Pipeline
 
-A local data engineering project for synthetic (fictional, generated) card authorizations. Each input row represents a count of authorizations and an aggregate authorized amount at the **date × hour × card brand × card variant × response code** grain. The portfolio demo will bring together Python, Airflow, PostgreSQL, dbt, and Tableau.
+[![Pipeline tests](https://github.com/RodrigoACM/card-authorization-pipeline/actions/workflows/tests.yml/badge.svg)](https://github.com/RodrigoACM/card-authorization-pipeline/actions/workflows/tests.yml)
+[![Security checks](https://github.com/RodrigoACM/card-authorization-pipeline/actions/workflows/security.yml/badge.svg)](https://github.com/RodrigoACM/card-authorization-pipeline/actions/workflows/security.yml)
 
-> **Synthetic data, real pipeline.** Every batch is generated, modeled on real card-authorization behavior (calendar, retail events, decline patterns). The ingestion, orchestration, quality gates, models, deployments, and dashboards are real and run end to end on local infrastructure. See the [architecture decisions](docs/adr/README.md) and [security](docs/security.md).
+An end-to-end data pipeline for daily card-authorization batches: ingestion API, Airflow orchestration, PostgreSQL, dbt (Bronze → Silver → Gold), data-quality gates, layer-by-layer reconciliation, Tableau dashboards, and continuous deployment to separate development and production stacks.
 
-## Run the generator
+> **Synthetic data, real pipeline.** Every batch is generated, modeled on real card-authorization behavior (calendar, retail events, decline patterns). Brands and response codes are fictional. The ingestion, orchestration, quality gates, models, deployments, and dashboards are real and run end to end on local infrastructure.
 
-Use Python 3.12 or 3.14. The generator itself uses the standard library.
+## How it works
 
-```shell
-python generator.py --start 2026-01-02
+```mermaid
+flowchart LR
+    G[Generator] -->|JSON batch| API[Ingestion API<br/>FastAPI]
+    API -->|immutable file| L[(Landing)]
+    API -->|trigger| AF[Airflow DAG]
+    L --> B[Bronze<br/>Python load + audit]
+    AF --> B --> S[Silver<br/>dbt + quality tests]
+    S -->|accepted| GO[Gold<br/>star schema + report views]
+    S -->|invalid| Q[(Quarantine)]
+    S -->|low volume| R{Reviewer<br/>Airflow UI}
+    R -->|approved| GO
+    GO --> X[Hyper extract<br/>schema contract]
+    X --> T[Tableau<br/>Daily report · Pipeline health]
+    AF -.->|emails| M[Mailpit]
 ```
 
-Use `--end` to generate an inclusive date range. The batch ID is stable for each date. To simulate a different payload for a date you already generated, use a separate output directory.
+One file a day, one Airflow run per file:
 
-```shell
-python generator.py --start 2026-01-02 --scenario low_volume --output generated-data/low-volume
-```
+1. **Ingestion.** `POST /batches` validates the [batch contract](docs/batch-contract.md), lands the original bytes once (identical replays are idempotent; conflicting ones are refused), and triggers the DAG with the file's SHA-256.
+2. **Bronze.** The file is loaded in one transaction, reconciled with its manifest, and every attempt is audited.
+3. **Silver.** dbt standardizes the records and runs the critical tests. An invalid batch is quarantined and never published; a valid batch with unusually low volume waits for a reviewer in the Airflow UI.
+4. **Gold.** Accepted days are published to a star schema and report views. A decline spike in valid data is published *with* an alert, against a decline-rate threshold versioned by effective date.
+5. **Tableau.** The last task rebuilds a Hyper extract, checked against a schema contract before it replaces the published one.
 
-| Scenario | Expected data behavior |
+Every load is [reconciled](docs/reconciliation.md) across layers (manifest, Bronze, Silver plus quarantine, Gold, extract): a record lost or added between layers stops the publication.
+
+## Highlights
+
+- **Invalid data vs. business anomalies.** A broken or inconsistent file blocks only its own day and keeps the previous publication; a decline spike in valid data is published and flagged. See [business rules](docs/business-rules.md) and [scenarios](docs/scenarios.md).
+- **Human in the loop.** Low-volume batches (≤ 30% of the median of comparable days) are held for an approve/reject decision in Airflow, audited with the reviewer and comment.
+- **Versioned rules.** The decline-rate threshold is a dbt seed with effective dates (70%, then 60% from 2027-02-01); reprocessing a day applies the rule of that day.
+- **Idempotent and replayable.** Run IDs derive from the batch ID and content hash; reprocessing is a backfill that republishes without re-sending alerts.
+- **Continuous deployment.** A self-hosted runner deploys every merge: `develop` to development, `main` to production, with migrations, a backup, health checks, semantic-version releases, and a guarded rollback.
+- **Observability.** A local control panel traces any batch from manifest to Gold (rows, decisions, dbt tests, column lineage) and follows a release live from pull request to production.
+
+## Stack
+
+| Area | Tools |
 |---|---|
-| `normal` | Baseline approval rate near 85%, with volume varying by calendar date and hour, including Black Friday, its weekend, and Cyber Monday. |
-| `low_volume` | About 28% of the expected daily authorization count: valid data below the 30% threshold, held for manual review. |
-| `zero_amount` | Approved groups have a zero requested amount, giving the ingestion pipeline a data quality failure to catch. |
-| `high_declines` | A valid batch with a decline rate near 65%: published, and flagged with an alert only where the threshold in effect is 60% (from 2027-02-01). |
-| `duplicate_key` | Three records repeat another record's key (hour × brand × variant × response code). The file honors the contract, so it lands; Silver quarantines the batch and nothing is published. |
-| `unknown_code` | Three records use response code `99`, which is not in the reference table. Quarantined in Silver. |
-| `status_mismatch` | Three approved records (code `00`) are marked `declined`. Quarantined in Silver. |
-| `extra_column` | Three records carry an undeclared `merchant_id` field. The API refuses the file (HTTP 422); placed straight in the landing directory, the Bronze load refuses it and emails a rejected load. |
-| `null_values` | Three records have a null `brand` and a null `requested_amount_cents`. Refused like `extra_column`. |
-| `wrong_type` | Three records have `authorization_count` as text and `hour` as `"07h"`. Refused like `extra_column`. |
-| `invalid_batch_key` | The file declares `authorizations-YYYYMMDD` instead of the ID its reference date implies. Refused like `extra_column`. |
+| Ingestion | Python 3.14, FastAPI, Pydantic |
+| Orchestration | Apache Airflow 3.4 (human-in-the-loop operator, REST API trigger) |
+| Storage | PostgreSQL (`autorizacoes_dev`, `autorizacoes_prod`) |
+| Transformation and tests | dbt Core 1.11 (Silver, Gold, 140+ documented tests) |
+| BI | Tableau Desktop over a Hyper extract (Tableau Hyper API) |
+| CI/CD | GitHub Actions: tests on Windows and Ubuntu, dbt on a disposable PostgreSQL, Gitleaks, pip-audit, self-hosted deployment runner |
+| Operations | systemd user services in WSL, Mailpit test inbox, control panel |
 
-Repeat `--holiday YYYY-MM-DD` to apply the Sunday profile to specified holidays.
+## Quick start
 
-## Start the local ingestion API
-
-Install the API and test dependencies in a project virtual environment:
+The generator, the API, and the unit tests run anywhere with Python 3.12 or later:
 
 ```shell
 python -m pip install -r requirements-dev.txt
-python -m unittest -v
+python -m unittest                       # PostgreSQL and Airflow tests skip without them
+
+python generator.py --start 2027-01-04 --output generated-data
 python -m uvicorn ingestion_api:app --host 127.0.0.1 --port 8000
 ```
 
-In a second terminal, submit the JSON created above:
+In a second terminal:
 
 ```shell
 curl --header "Content-Type: application/json" \
-  --data-binary "@generated-data/authorizations-2026-01-02.json" \
+  --data-binary "@generated-data/authorizations-2027-01-04.json" \
   http://127.0.0.1:8000/batches
 ```
 
-The API writes into `landing/` by default. Set `AUTH_LANDING_DIR` to use a different directory. See the [batch contract](docs/batch-contract.md) for the manifest and replay rules.
+`--scenario` produces the failure cases: `low_volume`, `high_declines`, `zero_amount`, `duplicate_key`, `unknown_code`, `status_mismatch`, `extra_column`, `null_values`, `wrong_type`, and `invalid_batch_key`. [Scenarios](docs/scenarios.md) shows where each one is caught and what it does to the report.
 
-## Trigger Airflow and load Bronze
+The full stack (Airflow, PostgreSQL, dbt, services) is described in [setup](docs/setup.md).
 
-Set `AIRFLOW_API_URL`, `AIRFLOW_API_USERNAME`, and `AIRFLOW_API_PASSWORD` before starting the API, and each newly landed batch triggers the `authorization_batch_bronze` DAG. The DAG loads the file into `bronze.authorization_records` and records the attempt in `audit.batch_loads`. Create those tables with `migrate.py`, which only runs against the database named in `--expect-database`. See [batch arrival, Bronze, and audit](docs/airflow-bronze.md) for the settings, the tables, and the tests.
+## Repository layout
 
-## Build Silver and check quality
+| Path | Contents |
+|---|---|
+| `generator.py`, `contract.py`, `ingestion_api.py`, `landing.py` | Batch generator, contract, ingestion API, write-once landing |
+| `airflow_trigger.py`, `bronze.py`, `quality.py`, `publication.py`, `reconciliation.py`, `notifications.py` | Pipeline steps called by the DAGs |
+| `dags/` | Batch DAG and daily arrival check |
+| `dbt/` | Seeds, Silver and Gold models, tests, macros |
+| `sql/migrations/` | Forward-only schema migrations, applied by `migrate.py` |
+| `tableau_extract.py`, `extract_contract.py`, `contracts/` | Hyper extract and its schema contract |
+| `deploy.py`, `.github/workflows/` | CI, deployment, release, and rollback |
+| `initial_load.py`, `backfill_quality.py`, `replay_batches.py`, `reprocess.py` | History load, replay into another environment, reprocessing |
+| `control_panel/`, `ops/` | Local control panel, systemd units, install scripts |
+| `tests/` | Unit and integration tests |
+| `docs/` | Design and operations documentation |
 
-After each Bronze load, the same DAG runs `dbt build` on the [`dbt/`](dbt) project: it standardizes Silver, translates response codes, adds calendar attributes and rates, runs the critical tests, and quarantines invalid batches. The quality decision for each load goes to `audit.batch_quality_results`, and only an accepted batch reaches the publication gate. A valid batch with at most 30% of the expected volume waits in the Airflow UI until a reviewer approves or rejects it, and the answer is audited in `audit.batch_reviews`. A daily DAG checks at 07:00 (São Paulo) that the previous day arrived complete. Failures and rejections send email to a local test SMTP inbox. See [data quality and Silver](docs/quality-silver.md). Each load is also [reconciled](docs/reconciliation.md) layer by layer (manifest, Bronze, Silver plus quarantine, Gold, Tableau extract): a record lost or added between layers stops the publication.
+## Documentation
 
-## Publish Gold for Tableau
+| Topic | Document |
+|---|---|
+| Rules and behavior | [Business rules](docs/business-rules.md) · [Scenarios](docs/scenarios.md) · [Batch contract](docs/batch-contract.md) |
+| Pipeline layers | [Arrival, Bronze, and audit](docs/airflow-bronze.md) · [Data quality and Silver](docs/quality-silver.md) · [Gold data model and alert](docs/gold-data-model.md) · [Reconciliation](docs/reconciliation.md) |
+| BI | [Tableau dashboards](docs/tableau.md) |
+| Running it | [Setup](docs/setup.md) · [Local services and control panel](docs/local-services.md) · [Production environment](docs/production.md) |
+| Delivery | [Continuous deployment](docs/deployment.md) · [Releases and rollback](docs/rollback.md) · [Release page](docs/release-page.md) |
+| Decisions and security | [Architecture decision records](docs/adr/README.md) · [Security](docs/security.md) |
 
-After a batch is accepted, the DAG's `publish_gold` task builds the Gold star schema and the reporting views that Tableau reads: an authorization fact, a daily fact, date, hour, brand, variant, and response dimensions, and views for the daily report: the last 10 days with a moving average, the month day by day against the previous year with a projection for the rest of the month, the day detail by brand and variant, the 72-hour curve, and the authorization summary (rank in the year, peak hour, month and year to date, year records). The decline-rate threshold is a versioned rule (70% until 2027-01-31, 60% from 2027-02-01) applied on each batch's reference date; a day above it is published with an alert email. See [Gold data model and decline-rate alert](docs/gold-data-model.md), with the entity-relationship diagram.
+## Development workflow
 
-Tableau Desktop reads a Hyper extract (`tableau/data/card_authorizations.hyper`) that the batch DAG rebuilds from the `gold` views at the end of every run (`refresh_tableau_extract`, or `bash ops/tableau-extract.sh` by hand); it never connects to PostgreSQL. Every build is checked against a schema contract (`contracts/tableau_extract.json`) before it replaces the published file, so a Gold change that would break a dashboard fails the task and Tableau keeps the last good extract (the previous one is also kept as `card_authorizations.previous.hyper`). **Daily Authorizations** follows the daily report: the last 10 days with the year's top-5 days, holidays, and retail events marked, the month against the previous year with the projection, the reference day by brand and product, the 72-hour curve, and the authorization summary, with seasonal themes (banners and colors) chosen by date. **Pipeline Health** shows, for 16 weeks that can be moved back, the status of each day in a GitHub-style grid, the time from file to report, the pipeline events, and the data quality (rejected batches, quarantine, decline alerts). The workbooks stay local; the control panel opens it. See [Tableau dashboards](docs/tableau.md), and [scenarios](docs/scenarios.md) for what each situation does, from the file to the report.
+Every change goes through a pull request into `develop`, with CI on Windows and Ubuntu and the dbt tests on a disposable PostgreSQL. Merging deploys development. A promotion pull request from `develop` to `main` deploys production and becomes a semantic-version release.
 
-## Run the local services and control panel
+## How this was built
 
-In WSL, `bash ops/install.sh` installs Airflow, the ingestion API, dbt docs, Mailpit, and a local control panel as systemd user services that start with WSL and restart on failure. The panel, at http://127.0.0.1:8090, links the portfolio pieces, shows and restarts the services, sends a daily batch for any generator scenario, and versions the decline-rate threshold, always against `autorizacoes_dev`. Its *Trace a batch* page (http://127.0.0.1:8090/trace) follows one day from its manifest to Gold: totals per layer, decisions, rows of each layer, dbt test results, and column lineage. Its *Release, live* page (http://127.0.0.1:8090/release) follows one change from its pull request through CI, both deployments, and the release tag as it happens. Its *How it works* page (http://127.0.0.1:8090/diagram) explains the flow, the Airflow tasks, dbt and its model lineage, and the Git flow in diagrams. It is a removable add-on. See [local services and control panel](docs/local-services.md).
-
-## Run production side by side
-
-`bash ops/prod.sh install` clones `main` into `C:\Projetos\Pipeline-prod` and starts a second Airflow (8180) and ingestion API (8100) on `autorizacoes_prod`; `ops/prod.sh load` applies the migrations and replays development's batches, the 2026 history into Bronze at once (`initial_load.py`) and January 2027 through the production DAG (`replay_batches.py`). Production builds its own Tableau extract with the same name and schema, so a workbook only changes folders. See [local production environment](docs/production.md).
-
-## Continuous deployment
-
-Each merge is deployed by itself: `.github/workflows/deploy.yml` runs `deploy.py` on a self-hosted runner in WSL, which pauses the DAG between runs, fast-forwards the stack's clone, applies migrations (after a backup, in production), restarts the services, checks their health, and records the deployment in `audit.deployments`. A merge into `develop` deploys development; the promotion into `main` deploys production. Each production deployment is tagged as a GitHub release, and **Actions → Rollback** returns an environment to an earlier release when no migration stands in the way. See [continuous deployment](docs/deployment.md) and [releases and rollback](docs/rollback.md).
-
-## Project roadmap
-
-The [business rules](docs/business-rules.md) record the calendar, quality outcomes, decline threshold, and reporting definitions; [scenarios](docs/scenarios.md) lists every situation and where it shows, including failures, retries, and reprocessing old days (`bash ops/reprocess.sh`, a backfill that keeps decline alerts on the report without emailing them again). The [development activation runbook](docs/dev-activation-runbook.md) describes the first load into `autorizacoes_dev`.
-
-
-The foundation includes the generator, local API, landing zone, the arrival trigger, the Bronze load with its audit, and the Silver layer with its quality checks, and the Gold layer with the versioned decline-rate alert. The [implementation and release plan](docs/implementation-plan.md) maps the follow-up work for Airflow, dbt, PostgreSQL models, lineage, and Tableau.
+Built with [Claude Code](https://claude.com/claude-code) as an AI pair programmer. The architecture, business rules, data-quality and alerting criteria, dashboards, and the review and approval of every pull request are mine; Claude Code wrote most of the code and the pull request descriptions, which is why its branches (`claude/...`) and co-author lines appear in the history.
 
 ## Resumo em português
 
-Projeto de portfólio com autorizações de cartão fictícias, geradas sinteticamente, com ingestão incremental, testes de qualidade e rastreabilidade. Cada lote passa por Bronze (Python), Silver e Gold (dbt); lotes inválidos vão para quarentena e não são publicados, enquanto picos de negativas em dados válidos seguem publicados com alerta. O limiar de negativas é versionado por data de vigência (70% até 31/01/2027 e 60% a partir de 01/02/2027). A execução, o banco e o Tableau ficam locais; os serviços rodam no systemd do WSL e um painel local (porta 8090) mostra os links, reinicia os serviços e dispara lotes em `autorizacoes_dev`; a página http://127.0.0.1:8090/diagram explica o fluxo, o dbt, o lineage e o fluxo de Git em diagramas. A produção (`autorizacoes_prod`) roda a `main` numa cópia própria, com Airflow e API separados e um extract do Tableau de mesmo nome e esquema (docs/production.md). Cada merge é implantado sozinho (CD com runner local): develop vai para dev e main para prod; cada deploy de produção vira uma release no GitHub, e o workflow Rollback volta a uma release anterior quando nenhuma migração impede. Cada lote é conciliado entre as camadas (manifesto, Bronze, Silver, Gold e extract) e o extract do Tableau é validado contra um contrato de schema antes de substituir o publicado. Este repositório reúne código, testes e documentação.
+Pipeline de dados de ponta a ponta para lotes diários de autorizações de cartão, com dados sintéticos (bandeiras e códigos de resposta fictícios) e processamento real. Cada lote chega por uma API (FastAPI), dispara uma DAG do Airflow e passa por Bronze (Python), Silver e Gold (dbt), com conciliação entre as camadas. Lotes inválidos vão para quarentena e não são publicados. Lotes com volume baixo esperam aprovação na interface do Airflow. Picos de negativas em dados válidos são publicados com alerta, segundo um limiar versionado por data de vigência (70% e, a partir de 01/02/2027, 60%). O Tableau lê um extract Hyper validado por um contrato de schema. Cada merge é implantado automaticamente por um runner próprio: a develop vai para o ambiente de desenvolvimento e a main para o de produção, com releases versionadas e rollback protegido. O projeto foi construído com o Claude Code como par de programação: a arquitetura, as regras de negócio, os critérios de qualidade e alerta, os dashboards e a revisão de cada PR são meus.

@@ -1,12 +1,12 @@
 # Continuous deployment
 
-Every merge is deployed by itself. A merge into `develop` updates the development stack; a merge into `main` (the promotion pull request the owner approves) updates production. Tests stay on GitHub's machines; the deployment runs on a self-hosted runner in WSL, the only machine that can reach the local stacks.
+Every merge is deployed by itself. A merge into `develop` updates the development stack; a merge into `main` (the promotion pull request, the only gate to production) updates production. Tests stay on GitHub's machines; the deployment runs on a self-hosted runner in WSL, the only machine that can reach the local stacks.
 
 ```text
 feature branch → PR to develop → CI (tests.yml, security.yml) → merge
-    → deploy.yml on the runner → deploy.py --environment dev   → C:\Projetos\Pipeline       (autorizacoes_dev)
-develop → promotion PR to main → CI → owner's OK → merge
-    → deploy.yml on the runner → deploy.py --environment prod  → C:\Projetos\Pipeline-prod  (autorizacoes_prod)
+    → deploy.yml on the runner → deploy.py --environment dev   → development clone   (autorizacoes_dev)
+develop → promotion PR to main → CI → review → merge
+    → deploy.yml on the runner → deploy.py --environment prod  → production clone    (autorizacoes_prod)
 ```
 
 After each merge, `.github/workflows/delete-merged-branch.yml` deletes the pull request's head branch. It never deletes `main` or `develop`, a branch from a fork, or a branch that another open pull request still uses. Keep GitHub's *Automatically delete head branches* setting off: it deleted `develop` when a promotion was merged.
@@ -42,7 +42,7 @@ A production deployment is tagged as a GitHub release with a semantic version (`
 ## One-time setup
 
 1. GitHub → **Settings → Actions → Runners → New self-hosted runner**, Linux. Copy only the token from the `./config.sh` line.
-2. In Ubuntu: `bash /mnt/c/Projetos/Pipeline/ops/runner-install.sh <token>`. It installs `libicu` (needed by the runner) with `sudo apt-get` when it is missing.
+2. In Ubuntu, from the development clone: `bash ops/runner-install.sh <token>`. It installs `libicu` (needed by the runner) with `sudo apt-get` when it is missing.
 3. Keep WSL running with no terminal open: add `instanceIdleTimeout=-1` under `[general]` in `%USERPROFILE%\.wslconfig`, then `wsl --shutdown` once. By default WSL stops the distro 15 seconds after the last terminal closes, systemd services included, and that stops the runner in the middle of a deployment ([WSL settings](https://github.com/MicrosoftDocs/WSL/blob/main/WSL/wsl-config.md)).
 
 The runner (pinned version, checksum-verified) runs as the systemd user service `auth-actions-runner`, as your user, so it can restart the services and read `~/.pgpass`. It shows as `<host>-wsl` with the label `cap-deploy`.
@@ -50,7 +50,7 @@ The runner (pinned version, checksum-verified) runs as the systemd user service 
 ## Security
 
 - Only `deploy.yml` asks for `cap-deploy`, and it runs on pushes to `develop` and `main` (that is, after a merge) or by hand. Pull-request workflows run on GitHub-hosted machines and never check out code onto the runner.
-- The repository is private, so there are no pull requests from forks. A pull request that edited a workflow to target the runner would still need to be opened by someone with push access; review workflow changes like any other code.
+- Pull requests from forks never reach the runner: they run on GitHub-hosted machines, and `deploy.yml` only runs on pushes to `develop` and `main`. For a public repository, also keep *Settings → Actions → Fork pull request workflows* on *Require approval for all outside collaborators*, and review workflow changes like any other code.
 - No secret goes to GitHub: the runner uses the local `~/.pgpass` and Airflow password files. Its own registration is stored in `~/actions-runner`.
 - The checkout never keeps the workflow token (`persist-credentials: false`).
 
