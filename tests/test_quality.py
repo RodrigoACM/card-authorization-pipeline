@@ -452,5 +452,104 @@ class SilverPostgresTest(unittest.TestCase):
         self.assertEqual(dag_ids, [("quality_backfill",)])
 
 
+@unittest.skipUnless(TEST_DATABASE_URL and DBT_BIN, "TEST_DATABASE_URL or dbt is not available")
+class RetriedDecisionPostgresTest(unittest.TestCase):
+    """A retried task never decides or emails twice, and a backfill of bytes a
+    reviewer already answered reuses that answer."""
+
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from psycopg.conninfo import conninfo_to_dict
+
+        from migrate import apply_migrations
+
+        cls.conn = psycopg.connect(TEST_DATABASE_URL, autocommit=True)
+        apply_migrations(cls.conn, cls.conn.execute("SELECT current_database()").fetchone()[0])
+        cls.conn.execute(
+            "TRUNCATE bronze.authorization_records, audit.batch_publications, "
+            "audit.batch_quality_results, audit.arrival_checks, audit.batch_reviews, "
+            "audit.batch_reconciliation, audit.batch_loads"
+        )
+        cls.landing = TemporaryDirectory()
+        cls.landing_dir = Path(cls.landing.name)
+        info = conninfo_to_dict(TEST_DATABASE_URL)
+        cls.env = dbt_environment(
+            host=info.get("host", "127.0.0.1"), port=int(info.get("port", 5432)),
+            dbname=info["dbname"], user=info.get("user", ""), password=info.get("password"),
+        )
+        # Four normal Mondays, then a low-volume Monday held for review.
+        for day in (5, 12, 19, 26):
+            batch = generate_batch(date(2026, 1, day))
+            land(cls.landing_dir, batch)
+            cls.load(batch["batch_id"], f"run-{day}")
+        cls.batch = generate_batch(date(2026, 2, 2), scenario="low_volume")
+        land(cls.landing_dir, cls.batch)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.conn.close()
+        cls.landing.cleanup()
+
+    @classmethod
+    def load(cls, batch_id, run):
+        from bronze import run_bronze_load
+
+        return run_bronze_load(
+            cls.conn, cls.landing_dir, batch_id, dag_id="test", dag_run_id=run,
+        ).load_id
+
+    def build_and_decide(self, run, **options):
+        from quality import build_silver, record_quality_result
+
+        load_id = self.load(self.batch["batch_id"], run)
+        build_silver(self.conn, self.env, dbt_bin=DBT_BIN)
+        return load_id, lambda: record_quality_result(
+            self.conn, self.batch["batch_id"], load_id, dag_id="test", dag_run_id=run, **options,
+        )
+
+    def count(self, table, run):
+        return self.conn.execute(
+            f"SELECT count(*) FROM audit.{table} WHERE dag_run_id = %s", (run,)
+        ).fetchone()[0]
+
+    def test_retries_reuse_the_decision_and_backfill_reuses_the_review(self):
+        from quality import record_review_decision
+
+        # The first run holds the day; a retried attempt finds that decision.
+        load_id, decide = self.build_and_decide("first")
+        first = decide()
+        self.assertEqual((first.outcome, first.already_recorded), ("pending_review", False))
+        again = decide()
+        self.assertEqual((again.outcome, again.already_recorded), ("pending_review", True))
+        self.assertEqual(self.count("batch_quality_results", "first"), 1)
+
+        # The reviewer approves; a retried attempt finds the answer, not a refusal.
+        def review():
+            return record_review_decision(
+                self.conn, self.batch["batch_id"], load_id, approved=True, reviewer="admin",
+                dag_id="test", dag_run_id="first",
+            )
+        approved = review()
+        self.assertEqual((approved.outcome, approved.already_recorded), ("accepted", False))
+        retried = review()
+        self.assertEqual((retried.outcome, retried.already_recorded), ("accepted", True))
+        self.assertEqual(self.count("batch_reviews", "first"), 1)
+        self.assertEqual(self.count("batch_quality_results", "first"), 2)
+        # A retry of the decision after the answer keeps the reviewer's decision.
+        self.assertEqual(decide().outcome, "accepted")
+        self.assertEqual(self.count("batch_quality_results", "first"), 2)
+
+        # A backfill of the same bytes reuses the approval instead of asking again.
+        _, decide_backfill = self.build_and_decide("backfill", backfill=True)
+        carried = decide_backfill()
+        review_id = self.conn.execute("SELECT max(review_id) FROM audit.batch_reviews").fetchone()[0]
+        self.assertEqual((carried.outcome, carried.carried_review_id), ("accepted", review_id))
+
+        # A regular run (not a backfill) still asks a person.
+        _, decide_regular = self.build_and_decide("regular")
+        self.assertEqual(decide_regular().outcome, "pending_review")
+
+
 if __name__ == "__main__":
     unittest.main()

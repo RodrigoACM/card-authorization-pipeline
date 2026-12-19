@@ -70,7 +70,9 @@ with events as (
             when 'suppressed' then 'warning' else 'error' end,
         'decline rate ' || round(decline_rate * 100, 1) || '% vs ' || round(decline_rate_threshold * 100)
             || '% (' || decline_rule_version || '), alert email ' || alert_status
-            || case when is_backfill then ' (backfill)' else '' end,
+            || case when is_backfill then ' (backfill)'
+                when alert_status = 'suppressed' then ' (already emailed for these bytes)'
+                else '' end,
         dag_id,
         dag_run_id
     from {{ source('audit', 'batch_publications') }}

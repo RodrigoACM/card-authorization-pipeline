@@ -15,7 +15,7 @@ class FakeRuns:
 
     def state(self, run_id):
         self.asked.append(run_id)
-        sequence = self.states[run_id]
+        sequence = self.states.get(run_id, [None])
         return sequence.pop(0) if len(sequence) > 1 else sequence[0]
 
 
@@ -118,6 +118,18 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(len(self.sent), 1)
         self.assertIn("failed", self.lines[-1])
+
+    def test_waits_for_the_retry_run_after_a_failed_run(self):
+        first = dag_run_id_for("authorizations-2026-01-01", "a" * 64)
+        retry = f"{first}__retry-1"
+        second = dag_run_id_for("authorizations-2026-01-02", "b" * 64)
+        runs = FakeRuns({first: ["failed"], retry: ["running", "success"], second: ["success"]})
+        code = self.run_replay([
+            (200, receipt("authorizations-2026-01-01", "a" * 64, "already_landed", "triggered")),
+            (201, receipt("authorizations-2026-01-02", "b" * 64)),
+        ], runs)
+        self.assertEqual(code, 0)
+        self.assertEqual(runs.asked, [first, retry, first, retry, second])
 
     def test_a_run_that_never_ends_times_out(self):
         first = dag_run_id_for("authorizations-2026-01-01", "a" * 64)

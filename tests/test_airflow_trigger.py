@@ -9,7 +9,8 @@ import unittest
 from unittest import mock
 
 from airflow_trigger import (
-    AirflowNotifier, DisabledNotifier, dag_run_id_for, notifier_from_env,
+    MAX_RETRY_RUNS, AirflowNotifier, DisabledNotifier, dag_run_id_for, notifier_from_env,
+    run_ids_for,
 )
 
 SHA = "a" * 64
@@ -18,9 +19,11 @@ SHA = "a" * 64
 class FakeAirflow:
     """Minimal stand-in for the Airflow token and trigger endpoints."""
 
-    def __init__(self, trigger_status=200):
+    def __init__(self, trigger_status=200, runs=None):
         self.requests = []
         self.trigger_status = trigger_status
+        # Existing runs by run ID and state: a new trigger for one gets 409.
+        self.runs = runs or {}
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -30,8 +33,18 @@ class FakeAirflow:
                 if self.path == "/auth/token":
                     ok = body == {"username": "tester", "password": "fixture-password"}
                     self._reply(201 if ok else 401, {"access_token": "token-1"} if ok else {})
+                elif body.get("dag_run_id") in fake.runs:
+                    self._reply(409, {"detail": "exists"})
                 else:
                     self._reply(fake.trigger_status, {"dag_run_id": body.get("dag_run_id")})
+
+            def do_GET(self):
+                fake.requests.append((self.path, dict(self.headers), None))
+                run_id = self.path.rsplit("/", 1)[-1]
+                if run_id in fake.runs:
+                    self._reply(200, {"dag_run_id": run_id, "state": fake.runs[run_id]})
+                else:
+                    self._reply(404, {})
 
             def _reply(self, status, payload):
                 data = json.dumps(payload).encode()
@@ -81,6 +94,36 @@ class AirflowNotifierTest(unittest.TestCase):
         self.addCleanup(airflow.close)
         status = self.notifier(airflow.url).notify("authorizations-2026-01-02", "2026-01-02", SHA)
         self.assertEqual(status, "already_triggered")
+
+    def test_resending_after_a_failed_run_starts_a_retry_run(self):
+        first = dag_run_id_for("authorizations-2026-01-02", SHA)
+        airflow = FakeAirflow(runs={first: "failed", f"{first}__retry-1": "failed"})
+        self.addCleanup(airflow.close)
+        status = self.notifier(airflow.url).notify("authorizations-2026-01-02", "2026-01-02", SHA)
+        self.assertEqual(status, "triggered")
+        started = [body for path, _, body in airflow.requests
+                   if body and path.endswith("/dagRuns")]
+        self.assertEqual([body["dag_run_id"] for body in started],
+                         [first, f"{first}__retry-1", f"{first}__retry-2"])
+        self.assertIn(f"after run {first}__retry-1 failed", started[-1]["note"])
+        self.assertNotIn("backfill", started[-1]["conf"])
+
+    def test_a_live_or_successful_run_is_never_started_twice(self):
+        first = dag_run_id_for("authorizations-2026-01-02", SHA)
+        for state in ("queued", "running", "success"):
+            airflow = FakeAirflow(runs={first: "failed", f"{first}__retry-1": state})
+            self.addCleanup(airflow.close)
+            status = self.notifier(airflow.url).notify(
+                "authorizations-2026-01-02", "2026-01-02", SHA)
+            self.assertEqual(status, "already_triggered", state)
+
+    def test_retries_stop_after_the_limit(self):
+        runs = {run_id: "failed" for run_id in run_ids_for("authorizations-2026-01-02", SHA)}
+        airflow = FakeAirflow(runs=runs)
+        self.addCleanup(airflow.close)
+        status = self.notifier(airflow.url).notify("authorizations-2026-01-02", "2026-01-02", SHA)
+        self.assertEqual(status, "failed")
+        self.assertEqual(len(runs), MAX_RETRY_RUNS + 1)
 
     def test_rejected_login_and_unreachable_airflow_fail_softly(self):
         airflow = FakeAirflow()
