@@ -9,6 +9,8 @@ develop → promotion PR to main → CI → owner's OK → merge
     → deploy.yml on the runner → deploy.py --environment prod  → C:\Projetos\Pipeline-prod  (autorizacoes_prod)
 ```
 
+After each merge, `.github/workflows/delete-merged-branch.yml` deletes the pull request's head branch. It never deletes `main` or `develop`, a branch from a fork, or a branch that another open pull request still uses. Keep GitHub's *Automatically delete head branches* setting off: it deleted `develop` when a promotion was merged.
+
 ## What a deployment does
 
 `deploy.py`, one step at a time, logged in the workflow run:

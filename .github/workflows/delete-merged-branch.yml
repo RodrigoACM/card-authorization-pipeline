@@ -1,0 +1,49 @@
+name: Delete merged branch
+
+# Replaces GitHub's "Automatically delete head branches", which deleted
+# develop when the develop -> main promotion was merged. This workflow deletes
+# the head branch of a merged pull request, but never main or develop, never a
+# branch from a fork, and never a branch that another open pull request still uses.
+#
+# pull_request_target runs the workflow as defined on the base branch and
+# checks out nothing, so code from the pull request never runs with the token.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  delete:
+    name: Delete the head branch
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref != 'main' &&
+      github.event.pull_request.head.ref != 'develop'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the branch unless it is still in use
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          case "$BRANCH" in
+            main|develop) echo "Refusing to delete $BRANCH."; exit 1 ;;
+          esac
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$OWNER:$BRANCH" --jq 'length')
+          if [ "$open" != "0" ]; then
+            echo "$BRANCH is the head of $open open pull request(s); kept."
+            exit 0
+          fi
+          if gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" --silent 2>err.txt; then
+            echo "Deleted $BRANCH."
+          elif grep -q "Reference does not exist" err.txt; then
+            echo "$BRANCH was already deleted."
+          else
+            cat err.txt
+            exit 1
+          fi
