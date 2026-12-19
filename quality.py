@@ -120,6 +120,11 @@ class QualityOutcome:
     volume_ratio: float | None = None
     baseline_days: int | None = None
     comparison_group: str | None = None
+    # True when an earlier attempt of the same DAG run already recorded this
+    # decision: nothing is written again and no email goes out again.
+    already_recorded: bool = False
+    # A backfill of unchanged content reuses the earlier reviewer's answer.
+    carried_review_id: int | None = None
 
     @property
     def accepted(self) -> bool:
@@ -141,12 +146,19 @@ def _float(value) -> float | None:
 
 
 def record_quality_result(
-    conn, batch_id: str, load_id: int, *, dag_id: str, dag_run_id: str, revision: str | None = None
+    conn, batch_id: str, load_id: int, *, dag_id: str, dag_run_id: str,
+    revision: str | None = None, backfill: bool = False,
 ) -> QualityOutcome:
     """Read the batch's row in silver.batch_quality and audit the decision.
 
     Invalid data is rejected. Valid data at or below the low-volume threshold
     is held for review. Everything else is accepted.
+
+    Idempotent per DAG run: when an earlier attempt of the same run already
+    recorded a decision for this load, that decision is returned with
+    ``already_recorded`` and nothing is written. In a backfill, a low-volume
+    load whose content a reviewer already answered reuses that answer instead
+    of asking again (``carried_review_id``).
     """
     row = conn.execute(
         """
@@ -178,6 +190,26 @@ def record_quality_result(
         outcome_name, reasons = "pending_review", (LOW_VOLUME,)
     else:
         outcome_name, reasons = "accepted", ()
+    recorded = conn.execute(
+        """
+        SELECT outcome, rejection_reasons FROM audit.batch_quality_results
+        WHERE load_id = %s AND dag_run_id = %s
+        ORDER BY checked_at DESC, result_id DESC
+        LIMIT 1
+        """,
+        (load_id, dag_run_id),
+    ).fetchone()
+    carried_review_id = None
+    if recorded is not None:
+        outcome_name, reasons = recorded[0], tuple(recorded[1])
+    elif outcome_name == "pending_review" and backfill:
+        earlier = earlier_review_of_same_content(conn, batch_id, load_id)
+        if earlier is not None:
+            carried_review_id, decision = earlier
+            if decision == "approved":
+                outcome_name, reasons = "accepted", ()
+            else:
+                outcome_name, reasons = "rejected", (LOW_VOLUME_REJECTED,)
     outcome = QualityOutcome(
         batch_id=batch_id,
         reference_date=reference_date,
@@ -192,9 +224,32 @@ def record_quality_result(
         volume_ratio=_float(volume_ratio),
         baseline_days=baseline_days,
         comparison_group=comparison_group,
+        already_recorded=recorded is not None,
+        carried_review_id=carried_review_id,
     )
-    _insert_quality_result(conn, outcome, dag_id=dag_id, dag_run_id=dag_run_id, revision=revision)
+    if recorded is None:
+        _insert_quality_result(
+            conn, outcome, dag_id=dag_id, dag_run_id=dag_run_id, revision=revision
+        )
     return outcome
+
+
+def earlier_review_of_same_content(conn, batch_id: str, load_id: int) -> tuple[int, str] | None:
+    """The latest reviewer answer (review_id, decision) for an earlier load of
+    the batch with the same bytes as this load, or None."""
+    return conn.execute(
+        """
+        SELECT review.review_id, review.decision
+        FROM audit.batch_reviews AS review
+        JOIN audit.batch_loads AS reviewed ON reviewed.load_id = review.load_id
+        JOIN audit.batch_loads AS current ON current.load_id = %s
+        WHERE review.batch_id = %s
+            AND reviewed.content_sha256 = current.content_sha256
+        ORDER BY review.recorded_at DESC, review.review_id DESC
+        LIMIT 1
+        """,
+        (load_id, batch_id),
+    ).fetchone()
 
 
 def _insert_quality_result(conn, outcome: QualityOutcome, *, dag_id, dag_run_id, revision) -> None:
@@ -239,6 +294,9 @@ def record_review_decision(
     ``accepted`` when approved, ``rejected`` (low_volume_rejected_by_reviewer)
     otherwise. Raises StaleLoad when a newer load of the batch exists, and
     ReviewNotPending when the latest decision of this load is not pending.
+
+    Idempotent per DAG run: when an earlier attempt of the same run already
+    recorded the answer, that decision is returned with ``already_recorded``.
     """
     latest_load = conn.execute(
         "SELECT max(load_id) FROM audit.batch_loads WHERE batch_id = %s AND status = 'loaded'",
@@ -249,23 +307,51 @@ def record_review_decision(
             f"Load {latest_load} replaced load {load_id} of {batch_id}. "
             "This answer is not recorded; the newer load has its own decision."
         )
+    reviewed = conn.execute(
+        "SELECT 1 FROM audit.batch_reviews WHERE load_id = %s AND dag_run_id = %s LIMIT 1",
+        (load_id, dag_run_id),
+    ).fetchone()
+    # After an answer of this run, read this run's final decision; otherwise
+    # the batch's latest decision, which must be this load's pending review.
+    scope, values = (
+        ("load_id = %s AND dag_run_id = %s", (load_id, dag_run_id)) if reviewed
+        else ("batch_id = %s", (batch_id,))
+    )
     row = conn.execute(
         """
         SELECT outcome, load_id, reference_date, quarantined_row_count, decline_rate,
-               total_volume, expected_volume, volume_ratio, baseline_days, comparison_group
+               total_volume, expected_volume, volume_ratio, baseline_days, comparison_group,
+               rejection_reasons
         FROM audit.batch_quality_results
-        WHERE batch_id = %s
+        WHERE """ + scope + """
         ORDER BY checked_at DESC, result_id DESC
         LIMIT 1
         """,
-        (batch_id,),
+        values,
     ).fetchone()
+    if reviewed and row is not None:
+        return QualityOutcome(
+            batch_id=batch_id,
+            reference_date=row[2],
+            load_id=load_id,
+            outcome=row[0],
+            rejection_reasons=tuple(row[10]),
+            quarantined_row_count=row[3],
+            missing_hours=(),
+            decline_rate=_float(row[4]),
+            total_volume=row[5],
+            expected_volume=_float(row[6]),
+            volume_ratio=_float(row[7]),
+            baseline_days=row[8],
+            comparison_group=row[9],
+            already_recorded=True,
+        )
     if row is None or row[0] != "pending_review" or row[1] != load_id:
         state = "no decision" if row is None else f"{row[0]} for load {row[1]}"
         raise ReviewNotPending(f"{batch_id} is not waiting for review of load {load_id}: {state}.")
     (
         _, _, reference_date, quarantined, decline_rate, total_volume, expected_volume,
-        volume_ratio, baseline_days, comparison_group,
+        volume_ratio, baseline_days, comparison_group, _,
     ) = row
     decision = "approved" if approved else "rejected"
     with conn.transaction():

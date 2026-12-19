@@ -7,6 +7,7 @@ silver, reference, and gold schemas there, so never point it at a database
 you keep.
 """
 
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 import json
@@ -634,7 +635,7 @@ class GoldPostgresTest(unittest.TestCase):
         self.assertFalse(layer.matches)
         self.assertIn(str(REFERENCE_DATE), layer.difference)
 
-    def test_alert_is_emailed_once_per_run_and_suppressed_in_a_backfill(self):
+    def test_alert_is_emailed_once_per_content_and_suppressed_in_a_backfill(self):
         import psycopg
 
         from publication import audit_and_alert, read_publication
@@ -676,11 +677,32 @@ class GoldPostgresTest(unittest.TestCase):
                     "WHERE dag_run_id = 'backfill'")
                 self.assertEqual(event[0][0], "warning")
                 self.assertIn("suppressed (backfill)", event[0][1])
-                with self.assertRaises(psycopg.errors.CheckViolation):
-                    with self.conn.transaction():
-                        self.conn.execute(
-                            "UPDATE audit.batch_publications SET is_backfill = false "
-                            "WHERE dag_run_id = 'backfill'")
+                # A later regular run of the same bytes (the API's retry run
+                # after a failed first run) does not email the alert again.
+                retry_load = self.conn.execute(
+                    """
+                    INSERT INTO audit.batch_loads (
+                        batch_id, reference_date, status, dag_id, dag_run_id, content_sha256
+                    )
+                    SELECT batch_id, reference_date, 'running', dag_id, 'retry-run', content_sha256
+                    FROM audit.batch_loads WHERE load_id = %s
+                    RETURNING load_id
+                    """,
+                    (outcome.load_id,),
+                ).fetchone()[0]
+                retried = replace(outcome, load_id=retry_load)
+                self.assertEqual(audit_and_alert(self.conn, retried, sent.append,
+                                                 dag_run_id="retry-run", **common), "suppressed")
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(status("retry-run"), [("suppressed", False)])
+                # Other bytes for the same day are a new content: emailed.
+                self.conn.execute(
+                    "UPDATE audit.batch_loads SET content_sha256 = %s WHERE load_id = %s",
+                    ("f" * 64, retry_load),
+                )
+                self.assertEqual(audit_and_alert(self.conn, retried, sent.append,
+                                                 dag_run_id="new-bytes", **common), "sent")
+                self.assertEqual(len(sent), 2)
                 raise psycopg.errors.QueryCanceled("roll back")
 
     def test_trace_page_reads_a_batch_layer_by_layer(self):

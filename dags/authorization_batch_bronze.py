@@ -19,18 +19,23 @@ batch ID and the SHA-256 of the landed bytes.
    - ``pending_review``: valid data with low volume (at most 30% of the
      expected volume). A "Pending review" email links to ``review_low_volume``.
 
+   A retried attempt reuses the decision its run already recorded and emails
+   nothing again. A backfill of bytes a reviewer already answered reuses that
+   answer instead of asking again.
+
 4. ``review_low_volume`` waits in the Airflow UI (Required Actions) until a
    reviewer chooses Approve or Reject, with an optional comment.
 5. ``record_review`` writes the answer to ``audit.batch_reviews`` and the final
    decision to ``audit.batch_quality_results``. A rejection is emailed and
-   skips publication.
+   skips publication. A retried attempt finds the answer it already recorded.
 6. ``ready_for_publication`` is the gate: only an accepted batch passes.
 7. ``publish_gold`` runs ``dbt build`` for the Gold models and their tests,
    reads the day's decline rate against the rule in effect on its reference
    date, and audits the publication in ``audit.batch_publications``. A decline
    rate above the threshold is published with an "Operational anomaly
    published" email (recorded as suppressed, not sent, when the run is a
-   backfill); it never blocks publication. Before the audit, Gold is
+   backfill or an earlier run already emailed it for the same bytes); it never
+   blocks publication. Before the audit, Gold is
    reconciled with Silver; a mismatch fails the task.
 8. ``refresh_tableau_extract`` rebuilds the Tableau extract (one Hyper file
    with the report and pipeline-health views) at the end of every run,
@@ -192,9 +197,15 @@ def authorization_batch_bronze():
                     dag_id=DAG_ID,
                     dag_run_id=run_id,
                     revision=code_revision(REPOSITORY),
+                    backfill=bool(context["params"].get("backfill")),
                 )
             except StaleLoad as error:
                 raise AirflowSkipException(str(error)) from error
+        if outcome.already_recorded:
+            print("An earlier attempt of this run already recorded the decision; "
+                  "no email is sent again.")
+        if outcome.carried_review_id is not None:
+            print(f"Backfill of unchanged content: reusing review {outcome.carried_review_id}.")
         print(
             f"{outcome.batch_id}: {outcome.outcome}, reasons={list(outcome.rejection_reasons)}, "
             f"decline_rate={outcome.decline_rate}, missing_hours={list(outcome.missing_hours)}, "
@@ -213,6 +224,8 @@ def authorization_batch_bronze():
         })
         if outcome.accepted:
             return ["ready_for_publication"]
+        if outcome.already_recorded or outcome.carried_review_id is not None:
+            return [REVIEW_TASK_ID] if outcome.pending_review else []
         if outcome.pending_review:
             notification = pending_review_notification(
                 outcome,
@@ -275,7 +288,10 @@ def authorization_batch_bronze():
             except (StaleLoad, ReviewNotPending) as error:
                 raise AirflowSkipException(str(error)) from error
         print(f"{outcome.batch_id}: {outcome.outcome} by {reviewer}")
-        if not outcome.accepted:
+        if outcome.already_recorded:
+            print("An earlier attempt of this run already recorded the answer; "
+                  "no email is sent again.")
+        elif not outcome.accepted:
             try:
                 send_notification(review_rejection_notification(outcome, reviewer))
             except Exception as error:  # The decision is already audited.
