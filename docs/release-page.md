@@ -12,7 +12,7 @@ http://127.0.0.1:8090/release follows one change from its pull request to produc
 | Your approval | the promotion is merged (the only gate to production) | GitHub: pull requests |
 | Deploy production | `deploy.py` finished on the promotion's merge commit, backup and migrations included | progress file, else the Deploy workflow run |
 | Release | the `vX.Y.Z` tag points at that commit | GitHub: releases |
-| Delete the branch | the head branch no longer exists (optional, done by hand) | GitHub: branches |
+| Delete the branch | the head branch no longer exists (the *Delete merged branch* workflow removes it after the merge) | GitHub: branches |
 
 By default it follows the latest pull request into `develop`; the selector picks an earlier one. The promotion is the first `develop` → `main` pull request that is still open or merged after the change.
 
