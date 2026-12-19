@@ -277,7 +277,7 @@ cmd_update() {
   pending="$(comm -23 <(cd "$PROD_DIR/sql/migrations" && ls *.sql | sed 's/\.sql$//' | sort) \
     <(psql_db "$DB" -At -c "SELECT version FROM public.schema_migrations" 2>/dev/null | sort))"
   if [[ -n "$pending" ]]; then
-    echo "Migrations not applied to $DB (apply only with the owner's authorization):"
+    echo "Migrations not applied to $DB (the next deployment applies them, after a backup):"
     echo "$pending"
   else
     echo "No pending migrations."

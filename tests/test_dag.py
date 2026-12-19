@@ -7,7 +7,7 @@ import sys
 import unittest
 
 AIRFLOW_INSTALLED = importlib.util.find_spec("airflow") is not None
-DAGS = Path(__file__).parent / "dags"
+DAGS = Path(__file__).resolve().parent.parent / "dags"
 
 
 def load_dag_module(name):
